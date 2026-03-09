@@ -1,4 +1,10 @@
 import Foundation
+import Subprocess
+#if canImport(System)
+import System
+#else
+import SystemPackage
+#endif
 
 private let sessionUUIDPattern = try! NSRegularExpression(pattern: "^[0-9a-fA-F-]{36}$")
 
@@ -108,21 +114,22 @@ private func findProjectDirectory(for path: String) -> URL? {
 }
 
 private func gitWorktreePaths(cwd: String) -> [String] {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-    process.arguments = ["git", "worktree", "list", "--porcelain"]
-    process.currentDirectoryURL = URL(fileURLWithPath: cwd)
-
-    let pipe = Pipe()
-    process.standardOutput = pipe
-    process.standardError = Pipe()
-
     do {
-        try process.run()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else { return [] }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        guard let output = String(data: data, encoding: .utf8) else { return [] }
+        let result = try runSync {
+            try await Subprocess.run(
+                .name("env"),
+                arguments: ["git", "worktree", "list", "--porcelain"],
+                workingDirectory: FilePath(cwd),
+                output: .string(limit: 131_072),
+                error: .discarded
+            )
+        }
+        guard
+            result.terminationStatus.isSuccess,
+            let output = result.standardOutput
+        else {
+            return []
+        }
         return output.split(separator: "\n").compactMap {
             $0.hasPrefix("worktree ") ? String($0.dropFirst("worktree ".count)) : nil
         }
@@ -332,4 +339,42 @@ private func decodeJSONStringLiteralContents(_ value: String) -> String {
         return value
     }
     return decoded
+}
+
+private func runSync<T: Sendable>(_ operation: @escaping @Sendable () async throws -> T) throws -> T {
+    let box = SyncResultBox<T>()
+
+    Task.detached {
+        defer { box.signal() }
+        do {
+            let value = try await operation()
+            box.result = .success(value)
+        } catch {
+            box.result = .failure(error)
+        }
+    }
+
+    return try box.wait()
+}
+
+private final class SyncResultBox<T: Sendable>: @unchecked Sendable {
+    private let semaphore = DispatchSemaphore(value: 0)
+    private let queue = DispatchQueue(label: "ClaudeAgent.Sessions.runSync")
+    private var storage: Result<T, Error>?
+
+    var result: Result<T, Error> {
+        get { queue.sync { storage! } }
+        set { queue.sync { storage = newValue } }
+    }
+
+    func signal() {
+        semaphore.signal()
+    }
+
+    func wait() throws -> T {
+        semaphore.wait()
+        return try queue.sync {
+            try storage!.get()
+        }
+    }
 }
