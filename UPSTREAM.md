@@ -7,7 +7,7 @@ This repository ports the OSS Claude Agent SDK for Python to Swift.
 - Upstream repository: <https://github.com/anthropics/claude-agent-sdk-python>
 - Release inspected locally: `v0.1.48`
 - Commit inspected locally: `d6f035259f2d7ac0ec284fc1aa1211ac2cd7ca8b`
-- Local checkout used for inspection: `/Users/ainame/ghq/github.com/anthropics/claude-agent-sdk-python`
+- Canonical local checkout: `vendor/claude-agent-sdk-python`
 
 ## Source Of Truth
 
@@ -28,12 +28,12 @@ This repository ports the OSS Claude Agent SDK for Python to Swift.
 
 ## Refresh Procedure
 
-1. Inspect the upstream repo locally with `ghq`.
+1. Inspect the upstream repo locally from the vendored submodule.
 2. Resolve the exact commit and matching tag:
 
 ```bash
-git -C /Users/ainame/ghq/github.com/anthropics/claude-agent-sdk-python rev-parse HEAD
-git -C /Users/ainame/ghq/github.com/anthropics/claude-agent-sdk-python describe --tags --exact-match <commit>
+git -C vendor/claude-agent-sdk-python rev-parse HEAD
+git -C vendor/claude-agent-sdk-python describe --tags --exact-match <commit>
 ```
 
 3. Port the upstream changes across code, tests, fixtures, and docs.
