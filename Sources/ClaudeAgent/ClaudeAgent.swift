@@ -22,11 +22,3 @@ public enum ClaudeAgent {
         }
     }
 }
-
-@available(*, deprecated, message: "Use ClaudeAgent.query(prompt:options:) instead.")
-public func query(
-    prompt: String,
-    options: ClaudeAgentOptions = ClaudeAgentOptions()
-) -> AsyncThrowingStream<Message, Error> {
-    ClaudeAgent.query(prompt: prompt, options: options)
-}

@@ -91,23 +91,4 @@ public actor ClaudeAgentClient {
         try await process.finishInput()
         try await process.waitForExit()
     }
-
-    @available(*, deprecated, message: "Use ClaudeAgent.listSessions(directory:limit:includeWorktrees:) instead.")
-    public static func listSessions(
-        directory: String? = nil,
-        limit: Int? = nil,
-        includeWorktrees: Bool = true
-    ) -> [SDKSessionInfo] {
-        ClaudeAgent.listSessions(directory: directory, limit: limit, includeWorktrees: includeWorktrees)
-    }
-
-    @available(*, deprecated, message: "Use ClaudeAgent.getSessionMessages(sessionID:directory:limit:offset:) instead.")
-    public static func getSessionMessages(
-        sessionID: String,
-        directory: String? = nil,
-        limit: Int? = nil,
-        offset: Int = 0
-    ) -> [SessionTranscriptMessage] {
-        ClaudeAgent.getSessionMessages(sessionID: sessionID, directory: directory, limit: limit, offset: offset)
-    }
 }
