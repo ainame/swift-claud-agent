@@ -60,11 +60,11 @@ public actor ClaudeAgentClient {
         try await process.stopTask(taskID)
     }
 
-    public func getMCPStatus() async throws -> [String: JSONValue] {
+    public func getMCPStatus() async throws -> MCPStatusResponse {
         try await process.getMCPStatus()
     }
 
-    public func getServerInfo() async -> [String: JSONValue]? {
+    public func getServerInfo() async -> ServerInfo? {
         await process.getServerInfo()
     }
 

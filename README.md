@@ -8,6 +8,9 @@ The current implementation covers the public OSS core:
 
 - typed message models for `stream-json` output
 - typed CLI options
+- typed permission update models
+- typed MCP status and server info models
+- typed agent definitions for initialize
 - one-shot `query()` requests
 - a stateful `ClaudeAgentClient` for multi-turn sessions
 - streaming control protocol initialization

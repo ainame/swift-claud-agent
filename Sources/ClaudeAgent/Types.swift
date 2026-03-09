@@ -12,6 +12,33 @@ public enum ExtraArgumentValue: Sendable, Equatable {
     case value(String)
 }
 
+public enum SettingSource: String, Sendable, Codable, Equatable {
+    case user
+    case project
+    case local
+}
+
+public enum AgentModel: String, Sendable, Codable, Equatable {
+    case sonnet
+    case opus
+    case haiku
+    case inherit
+}
+
+public struct AgentDefinition: Sendable, Codable, Equatable {
+    public let description: String
+    public let prompt: String
+    public let tools: [String]?
+    public let model: AgentModel?
+
+    public init(description: String, prompt: String, tools: [String]? = nil, model: AgentModel? = nil) {
+        self.description = description
+        self.prompt = prompt
+        self.tools = tools
+        self.model = model
+    }
+}
+
 public enum HookEvent: String, Sendable, Codable, Equatable, CaseIterable {
     case preToolUse = "PreToolUse"
     case postToolUse = "PostToolUse"
@@ -25,6 +52,110 @@ public enum HookEvent: String, Sendable, Codable, Equatable, CaseIterable {
     case permissionRequest = "PermissionRequest"
 }
 
+public enum PermissionUpdateDestination: String, Sendable, Codable, Equatable {
+    case userSettings
+    case projectSettings
+    case localSettings
+    case session
+}
+
+public enum PermissionBehavior: String, Sendable, Codable, Equatable {
+    case allow
+    case deny
+    case ask
+}
+
+public struct PermissionRuleValue: Sendable, Codable, Equatable {
+    public let toolName: String
+    public let ruleContent: String?
+
+    public init(toolName: String, ruleContent: String? = nil) {
+        self.toolName = toolName
+        self.ruleContent = ruleContent
+    }
+}
+
+public enum PermissionUpdateKind: String, Sendable, Codable, Equatable {
+    case addRules
+    case replaceRules
+    case removeRules
+    case setMode
+    case addDirectories
+    case removeDirectories
+}
+
+public struct PermissionUpdate: Sendable, Codable, Equatable {
+    public let type: PermissionUpdateKind
+    public let rules: [PermissionRuleValue]?
+    public let behavior: PermissionBehavior?
+    public let mode: PermissionMode?
+    public let directories: [String]?
+    public let destination: PermissionUpdateDestination?
+
+    public init(
+        type: PermissionUpdateKind,
+        rules: [PermissionRuleValue]? = nil,
+        behavior: PermissionBehavior? = nil,
+        mode: PermissionMode? = nil,
+        directories: [String]? = nil,
+        destination: PermissionUpdateDestination? = nil
+    ) {
+        self.type = type
+        self.rules = rules
+        self.behavior = behavior
+        self.mode = mode
+        self.directories = directories
+        self.destination = destination
+    }
+
+    public init(jsonValue: JSONValue) throws {
+        guard let object = jsonValue.objectValue else {
+            throw ClaudeAgentError.invalidMessage("PermissionUpdate must be an object")
+        }
+        guard let typeString = object["type"]?.stringValue, let type = PermissionUpdateKind(rawValue: typeString) else {
+            throw ClaudeAgentError.invalidMessage("PermissionUpdate missing type")
+        }
+        self.type = type
+        self.rules = try object["rules"]?.arrayValue?.map { value in
+            guard let rule = value.objectValue, let toolName = rule["toolName"]?.stringValue else {
+                throw ClaudeAgentError.invalidMessage("PermissionUpdate rule missing toolName")
+            }
+            return PermissionRuleValue(toolName: toolName, ruleContent: rule["ruleContent"]?.stringValue)
+        }
+        self.behavior = object["behavior"]?.stringValue.flatMap(PermissionBehavior.init(rawValue:))
+        self.mode = object["mode"]?.stringValue.flatMap(PermissionMode.init(rawValue:))
+        self.directories = object["directories"]?.arrayValue?.compactMap(\.stringValue)
+        self.destination = object["destination"]?.stringValue.flatMap(PermissionUpdateDestination.init(rawValue:))
+    }
+
+    public var jsonValue: JSONValue {
+        var result: [String: JSONValue] = [
+            "type": .string(type.rawValue),
+        ]
+        if let rules {
+            result["rules"] = .array(rules.map {
+                .object([
+                    "toolName": .string($0.toolName),
+                    "ruleContent": $0.ruleContent.map(JSONValue.string) ?? .null,
+                ])
+            })
+        }
+        if let behavior {
+            result["behavior"] = .string(behavior.rawValue)
+        }
+        if let mode {
+            result["mode"] = .string(mode.rawValue)
+        }
+        if let directories {
+            result["directories"] = .array(directories.map(JSONValue.string))
+        }
+        if let destination {
+            result["destination"] = .string(destination.rawValue)
+        }
+        return .object(result)
+    }
+}
+
 public struct HookContext: Sendable, Equatable {
     public let signal: JSONValue?
 
@@ -34,8 +165,56 @@ public struct HookContext: Sendable, Equatable {
 }
 
 public typealias HookInput = [String: JSONValue]
-public typealias HookJSONOutput = [String: JSONValue]
-public typealias HookCallback = @Sendable (HookInput, String?, HookContext) async throws -> HookJSONOutput
+
+public struct HookOutput: Sendable, Equatable {
+    public var isAsync: Bool?
+    public var asyncTimeout: Int?
+    public var shouldContinue: Bool?
+    public var suppressOutput: Bool?
+    public var stopReason: String?
+    public var decision: String?
+    public var systemMessage: String?
+    public var reason: String?
+    public var hookSpecificOutput: JSONValue?
+
+    public init(
+        isAsync: Bool? = nil,
+        asyncTimeout: Int? = nil,
+        shouldContinue: Bool? = nil,
+        suppressOutput: Bool? = nil,
+        stopReason: String? = nil,
+        decision: String? = nil,
+        systemMessage: String? = nil,
+        reason: String? = nil,
+        hookSpecificOutput: JSONValue? = nil
+    ) {
+        self.isAsync = isAsync
+        self.asyncTimeout = asyncTimeout
+        self.shouldContinue = shouldContinue
+        self.suppressOutput = suppressOutput
+        self.stopReason = stopReason
+        self.decision = decision
+        self.systemMessage = systemMessage
+        self.reason = reason
+        self.hookSpecificOutput = hookSpecificOutput
+    }
+
+    public var jsonObject: [String: JSONValue] {
+        var result: [String: JSONValue] = [:]
+        if let isAsync { result["async_"] = .bool(isAsync) }
+        if let asyncTimeout { result["asyncTimeout"] = .number(Double(asyncTimeout)) }
+        if let shouldContinue { result["continue_"] = .bool(shouldContinue) }
+        if let suppressOutput { result["suppressOutput"] = .bool(suppressOutput) }
+        if let stopReason { result["stopReason"] = .string(stopReason) }
+        if let decision { result["decision"] = .string(decision) }
+        if let systemMessage { result["systemMessage"] = .string(systemMessage) }
+        if let reason { result["reason"] = .string(reason) }
+        if let hookSpecificOutput { result["hookSpecificOutput"] = hookSpecificOutput }
+        return result
+    }
+}
+
+public typealias HookCallback = @Sendable (HookInput, String?, HookContext) async throws -> HookOutput
 
 public struct HookMatcher: Sendable {
     public let matcher: String?
@@ -51,16 +230,16 @@ public struct HookMatcher: Sendable {
 
 public struct ToolPermissionContext: Sendable, Equatable {
     public let signal: JSONValue?
-    public let suggestions: [JSONValue]
+    public let suggestions: [PermissionUpdate]
 
-    public init(signal: JSONValue? = nil, suggestions: [JSONValue] = []) {
+    public init(signal: JSONValue? = nil, suggestions: [PermissionUpdate] = []) {
         self.signal = signal
         self.suggestions = suggestions
     }
 }
 
 public enum PermissionResult: Sendable, Equatable {
-    case allow(updatedInput: [String: JSONValue]? = nil, updatedPermissions: [JSONValue]? = nil)
+    case allow(updatedInput: [String: JSONValue]? = nil, updatedPermissions: [PermissionUpdate]? = nil)
     case deny(message: String, interrupt: Bool = false)
 }
 
@@ -118,6 +297,50 @@ public func createSDKMCPServer(
     tools: [SDKMCPTool] = []
 ) -> SDKMCPServer {
     SDKMCPServer(name: name, version: version, tools: tools)
+}
+
+public struct MCPToolAnnotations: Sendable, Codable, Equatable {
+    public let readOnly: Bool?
+    public let destructive: Bool?
+    public let openWorld: Bool?
+}
+
+public struct MCPToolInfo: Sendable, Codable, Equatable {
+    public let name: String
+    public let description: String?
+    public let annotations: MCPToolAnnotations?
+}
+
+public struct MCPServerInfo: Sendable, Codable, Equatable {
+    public let name: String
+    public let version: String
+}
+
+public enum MCPServerConnectionStatus: String, Sendable, Codable, Equatable {
+    case connected
+    case failed
+    case needsAuth = "needs-auth"
+    case pending
+    case disabled
+}
+
+public struct MCPServerStatus: Sendable, Codable, Equatable {
+    public let name: String
+    public let status: MCPServerConnectionStatus
+    public let serverInfo: MCPServerInfo?
+    public let error: String?
+    public let config: JSONValue?
+    public let scope: String?
+    public let tools: [MCPToolInfo]?
+}
+
+public struct MCPStatusResponse: Sendable, Codable, Equatable {
+    public let mcpServers: [MCPServerStatus]
+}
+
+public struct ServerInfo: Sendable, Codable, Equatable {
+    public let commands: [JSONValue]
+    public let outputStyle: String?
 }
 
 public enum MCPServerConfiguration: Sendable, Equatable {
@@ -212,6 +435,8 @@ public struct ClaudeAgentOptions: Sendable, Equatable {
     public var canUseTool: CanUseToolHandler?
     public var hooks: [HookEvent: [HookMatcher]]
     public var mcpServers: [String: MCPServerConfiguration]
+    public var agents: [String: AgentDefinition]
+    public var settingSources: [SettingSource]?
 
     public init(
         cliPath: String? = nil,
@@ -237,7 +462,9 @@ public struct ClaudeAgentOptions: Sendable, Equatable {
         stderrHandler: (@Sendable (String) -> Void)? = nil,
         canUseTool: CanUseToolHandler? = nil,
         hooks: [HookEvent: [HookMatcher]] = [:],
-        mcpServers: [String: MCPServerConfiguration] = [:]
+        mcpServers: [String: MCPServerConfiguration] = [:],
+        agents: [String: AgentDefinition] = [:],
+        settingSources: [SettingSource]? = nil
     ) {
         self.cliPath = cliPath
         self.cwd = cwd
@@ -263,6 +490,8 @@ public struct ClaudeAgentOptions: Sendable, Equatable {
         self.canUseTool = canUseTool
         self.hooks = hooks
         self.mcpServers = mcpServers
+        self.agents = agents
+        self.settingSources = settingSources
     }
 
     public static func == (lhs: ClaudeAgentOptions, rhs: ClaudeAgentOptions) -> Bool {
@@ -286,7 +515,9 @@ public struct ClaudeAgentOptions: Sendable, Equatable {
             lhs.extraArguments == rhs.extraArguments &&
             lhs.env == rhs.env &&
             lhs.skipVersionCheck == rhs.skipVersionCheck &&
-            lhs.mcpServers == rhs.mcpServers
+            lhs.mcpServers == rhs.mcpServers &&
+            lhs.agents == rhs.agents &&
+            lhs.settingSources == rhs.settingSources
     }
 }
 

@@ -93,7 +93,7 @@ actor ClaudeAgentProcess {
     private var pendingControlResponses: [String: CheckedContinuation<[String: JSONValue], Error>] = [:]
     private var firstResultSeen = false
     private var firstResultWaiters: [CheckedContinuation<Void, Never>] = []
-    private var initializationResult: [String: JSONValue]?
+    private var initializationResult: ServerInfo?
 
     init(options: ClaudeAgentOptions, relay: MessageRelay) {
         self.options = options
@@ -228,11 +228,12 @@ actor ClaudeAgentProcess {
         _ = try await sendControlRequest(["subtype": "stop_task", "task_id": taskID])
     }
 
-    func getMCPStatus() async throws -> [String: JSONValue] {
-        try await sendControlRequest(["subtype": "mcp_status"])
+    func getMCPStatus() async throws -> MCPStatusResponse {
+        let response = try await sendControlRequest(["subtype": "mcp_status"])
+        return try decodeMCPStatusResponse(response)
     }
 
-    func getServerInfo() -> [String: JSONValue]? {
+    func getServerInfo() -> ServerInfo? {
         initializationResult
     }
 
@@ -277,9 +278,13 @@ actor ClaudeAgentProcess {
         let request: [String: Any?] = [
             "subtype": "initialize",
             "hooks": hooksConfig.isEmpty ? nil : hooksConfig,
+            "agents": options.agents.isEmpty ? nil : try? encodeAgents(),
         ]
         let response = try await sendControlRequest(request)
-        initializationResult = response
+        initializationResult = ServerInfo(
+            commands: response["commands"]?.arrayValue ?? [],
+            outputStyle: response["output_style"]?.stringValue
+        )
     }
 
     private func handleOutputLine(_ line: String) async throws {
@@ -379,10 +384,8 @@ actor ClaudeAgentProcess {
             throw ClaudeAgentError.invalidMessage("can_use_tool request missing fields")
         }
 
-        let context = ToolPermissionContext(
-            signal: nil,
-            suggestions: request["permission_suggestions"]?.arrayValue ?? []
-        )
+        let suggestions = try request["permission_suggestions"]?.arrayValue?.map(PermissionUpdate.init(jsonValue:)) ?? []
+        let context = ToolPermissionContext(signal: nil, suggestions: suggestions)
         let result = try await callback(toolName, input, context)
         switch result {
         case .allow(let updatedInput, let updatedPermissions):
@@ -391,7 +394,7 @@ actor ClaudeAgentProcess {
                 "updatedInput": (updatedInput ?? input).mapValues(\.foundationValue),
             ]
             if let updatedPermissions {
-                response["updatedPermissions"] = updatedPermissions.map(\.foundationValue)
+                response["updatedPermissions"] = updatedPermissions.map { $0.jsonValue.foundationValue }
             }
             return response
         case .deny(let message, let interrupt):
@@ -418,7 +421,7 @@ actor ClaudeAgentProcess {
         let output = try await callback(input, toolUseID, HookContext())
 
         var converted: [String: Any] = [:]
-        for (key, value) in output {
+        for (key, value) in output.jsonObject {
             switch key {
             case "async_":
                 converted["async"] = value.foundationValue
@@ -667,6 +670,11 @@ actor ClaudeAgentProcess {
             let config = String(decoding: data, as: UTF8.self)
             arguments.append(contentsOf: ["--mcp-config", config])
         }
+        if let settingSources = options.settingSources {
+            arguments.append(contentsOf: ["--setting-sources", settingSources.map(\.rawValue).joined(separator: ",")])
+        } else {
+            arguments.append(contentsOf: ["--setting-sources", ""])
+        }
         if options.includePartialMessages {
             arguments.append("--include-partial-messages")
         }
@@ -764,5 +772,19 @@ actor ClaudeAgentProcess {
             throw ClaudeAgentError.invalidMessage("failed to encode input JSON")
         }
         return string
+    }
+
+    private func decodeMCPStatusResponse(_ value: [String: JSONValue]) throws -> MCPStatusResponse {
+        let data = try JSONSerialization.data(withJSONObject: value.mapValues(\.foundationValue))
+        return try JSONDecoder().decode(MCPStatusResponse.self, from: data)
+    }
+
+    private func encodeAgents() throws -> [String: Any] {
+        let data = try JSONEncoder().encode(options.agents)
+        let object = try JSONSerialization.jsonObject(with: data)
+        guard let dictionary = object as? [String: Any] else {
+            throw ClaudeAgentError.invalidMessage("Failed to encode agents")
+        }
+        return dictionary
     }
 }

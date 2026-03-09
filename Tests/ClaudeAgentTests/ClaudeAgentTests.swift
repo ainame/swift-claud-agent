@@ -90,13 +90,13 @@ func hookCallbacksAreInvokedThroughControlProtocol() async throws {
                 HookMatcher(hooks: [{ input, toolUseID, _ in
                     await tracker.setHookInput(input)
                     await tracker.setToolUseID(toolUseID)
-                    return [
-                        "continue_": .bool(true),
-                        "hookSpecificOutput": .object([
+                    return HookOutput(
+                        shouldContinue: true,
+                        hookSpecificOutput: .object([
                             "hookEventName": .string("PreToolUse"),
                             "permissionDecision": .string("allow"),
-                        ]),
-                    ]
+                        ])
+                    )
                 }]),
             ]
         ]
@@ -195,16 +195,64 @@ func clientControlCommandsRoundTrip() async throws {
 
     try await client.connect()
     let info = await client.getServerInfo()
-    #expect(info?["output_style"]?.stringValue == "default")
+    #expect(info?.outputStyle == "default")
 
     try await client.setModel("claude-sonnet-4-5")
     try await client.setPermissionMode(.acceptEdits)
     let status = try await client.getMCPStatus()
-    #expect(status["mcpServers"]?.arrayValue?.first?.objectValue?["status"]?.stringValue == "connected")
+    #expect(status.mcpServers.first?.status == .connected)
     try await client.reconnectMCPServer("tools")
     try await client.toggleMCPServer("tools", enabled: false)
     try await client.stopTask("task-1")
     try await client.interrupt()
+    try await client.disconnect()
+}
+
+@Test
+func permissionSuggestionsDecodeToTypedUpdates() async throws {
+    let fixture = try #require(mockClaudeCLIPath())
+    let tracker = Tracker()
+
+    let options = ClaudeAgentOptions(
+        cliPath: fixture,
+        env: ["MOCK_CAN_USE_TOOL": "1", "MOCK_RESULT_AFTER_ASSISTANT": "1"],
+        skipVersionCheck: true,
+        canUseTool: { _, _, context in
+            await tracker.setPermissionUpdates(context.suggestions)
+            return .allow()
+        }
+    )
+
+    for try await _ in query(prompt: "typed-suggestions", options: options) {}
+
+    let updates = await tracker.permissionUpdates
+    #expect(updates.count == 1)
+    #expect(updates.first?.type == .setMode)
+    #expect(updates.first?.mode == .acceptEdits)
+}
+
+@Test
+func agentsAndSettingSourcesAreAccepted() async throws {
+    let fixture = try #require(mockClaudeCLIPath())
+    let client = ClaudeAgentClient(
+        options: ClaudeAgentOptions(
+            cliPath: fixture,
+            skipVersionCheck: true,
+            agents: [
+                "reviewer": AgentDefinition(
+                    description: "Code reviewer",
+                    prompt: "Review code carefully",
+                    tools: ["Read"],
+                    model: .sonnet
+                )
+            ],
+            settingSources: [.user, .project]
+        )
+    )
+
+    try await client.connect()
+    let info = await client.getServerInfo()
+    #expect(info?.outputStyle == "default")
     try await client.disconnect()
 }
 
@@ -214,6 +262,7 @@ actor Tracker {
     var toolName: String?
     var suggestionCount = 0
     var toolArgument: String?
+    var permissionUpdates: [PermissionUpdate] = []
 
     func setHookInput(_ value: [String: JSONValue]) {
         hookInput = value
@@ -233,6 +282,10 @@ actor Tracker {
 
     func setToolArgument(_ value: String?) {
         toolArgument = value
+    }
+
+    func setPermissionUpdates(_ value: [PermissionUpdate]) {
+        permissionUpdates = value
     }
 }
 
