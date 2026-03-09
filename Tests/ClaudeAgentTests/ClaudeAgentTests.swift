@@ -478,10 +478,10 @@ func commandLineAndInitializePayloadEncodeParityOptions() async throws {
 @Suite(.serialized)
 struct SessionHelperTests {
     @Test
-    func listSessionsReturnsTypedMetadata() throws {
+    func listSessionsReturnsTypedMetadata() async throws {
         let configRoot = makeTemporaryDirectory()
         let projectPath = makeTemporaryDirectory().path
-        try withEnvironment("CLAUDE_CONFIG_DIR", configRoot.path) {
+        try await withEnvironment("CLAUDE_CONFIG_DIR", configRoot.path) {
             let projectDir = try makeSessionProjectDirectory(configRoot: configRoot, projectPath: projectPath)
             let sessionID = "11111111-1111-1111-1111-111111111111"
             try writeSessionFile(
@@ -506,7 +506,7 @@ struct SessionHelperTests {
                 modificationDate: Date(timeIntervalSince1970: 3_000)
             )
 
-            let sessions = ClaudeAgent.listSessions(directory: projectPath, includeWorktrees: false)
+            let sessions = await ClaudeAgent.listSessions(directory: projectPath, includeWorktrees: false)
             #expect(sessions.count == 1)
             guard let session = sessions.first else { return }
             #expect(session.sessionID == sessionID)
@@ -519,12 +519,12 @@ struct SessionHelperTests {
     }
 
     @Test
-    func getSessionMessagesReconstructsMainConversationChain() throws {
+    func getSessionMessagesReconstructsMainConversationChain() async throws {
         let configRoot = makeTemporaryDirectory()
         let projectPath = makeTemporaryDirectory().path
         let sessionID = "22222222-2222-2222-2222-222222222222"
 
-        try withEnvironment("CLAUDE_CONFIG_DIR", configRoot.path) {
+        try await withEnvironment("CLAUDE_CONFIG_DIR", configRoot.path) {
             let projectDir = try makeSessionProjectDirectory(configRoot: configRoot, projectPath: projectPath)
             try writeSessionFile(
                 in: projectDir,
@@ -561,7 +561,7 @@ struct SessionHelperTests {
                 modificationDate: Date()
             )
 
-            let messages = ClaudeAgent.getSessionMessages(sessionID: sessionID, directory: projectPath)
+            let messages = await ClaudeAgent.getSessionMessages(sessionID: sessionID, directory: projectPath)
             #expect(messages.count == 2)
             guard messages.count == 2 else { return }
             #expect(messages[0].type == .user)
@@ -569,6 +569,50 @@ struct SessionHelperTests {
             #expect(messages[1].type == .assistant)
             #expect(messages[1].uuid == "a1")
             #expect(messages[1].message.objectValue?["content"]?.stringValue == "hi")
+        }
+    }
+
+    @Test
+    func getSessionMessagesReturnsEmptyArrayForUnknownSession() async throws {
+        let configRoot = makeTemporaryDirectory()
+        let projectPath = makeTemporaryDirectory().path
+
+        try await withEnvironment("CLAUDE_CONFIG_DIR", configRoot.path) {
+            let messages = await ClaudeAgent.getSessionMessages(
+                sessionID: "33333333-3333-3333-3333-333333333333",
+                directory: projectPath
+            )
+            #expect(messages.isEmpty)
+        }
+    }
+
+    @Test
+    func listSessionsSkipsMalformedEntries() async throws {
+        let configRoot = makeTemporaryDirectory()
+        let projectPath = makeTemporaryDirectory().path
+
+        try await withEnvironment("CLAUDE_CONFIG_DIR", configRoot.path) {
+            let projectDir = try makeSessionProjectDirectory(configRoot: configRoot, projectPath: projectPath)
+            try writeSessionFile(
+                in: projectDir,
+                sessionID: "44444444-4444-4444-4444-444444444444",
+                lines: [
+                    [
+                        "type": "user",
+                        "uuid": "u1",
+                        "sessionId": "44444444-4444-4444-4444-444444444444",
+                        "message": ["role": "user", "content": "valid prompt"],
+                    ]
+                ],
+                modificationDate: Date(timeIntervalSince1970: 4_000)
+            )
+
+            let malformedURL = projectDir.appendingPathComponent("55555555-5555-5555-5555-555555555555.jsonl")
+            try "{not json}\n".write(to: malformedURL, atomically: true, encoding: .utf8)
+
+            let sessions = await ClaudeAgent.listSessions(directory: projectPath, includeWorktrees: false)
+            #expect(sessions.count == 1)
+            #expect(sessions.first?.sessionID == "44444444-4444-4444-4444-444444444444")
         }
     }
 }
@@ -652,7 +696,11 @@ private func makeTemporaryDirectory() -> URL {
     return url
 }
 
-private func withEnvironment(_ key: String, _ value: String, body: () throws -> Void) throws {
+private func withEnvironment<T>(
+    _ key: String,
+    _ value: String,
+    body: () async throws -> T
+) async throws -> T {
     let previous = getenv(key).flatMap { pointer in
         String(validatingCString: pointer)
     }
@@ -664,7 +712,7 @@ private func withEnvironment(_ key: String, _ value: String, body: () throws -> 
             unsetenv(key)
         }
     }
-    try body()
+    return try await body()
 }
 
 private func makeSessionProjectDirectory(configRoot: URL, projectPath: String) throws -> URL {

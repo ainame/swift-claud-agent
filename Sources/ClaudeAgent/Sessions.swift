@@ -12,32 +12,32 @@ func listSessionsImpl(
     directory: String? = nil,
     limit: Int? = nil,
     includeWorktrees: Bool = true
-) -> [SDKSessionInfo] {
-    let projectDirectories: [(path: String?, url: URL)] = {
-        if let directory {
-            let canonical = canonicalizePath(directory)
-            var urls: [URL] = []
-            if let url = findProjectDirectory(for: canonical) {
-                urls.append(url)
-            }
-            if includeWorktrees {
-                for worktree in gitWorktreePaths(cwd: canonical) where worktree != canonical {
-                    if let url = findProjectDirectory(for: worktree), !urls.contains(url) {
-                        urls.append(url)
-                    }
+) async -> [SDKSessionInfo] {
+    let projectDirectories: [(path: String?, url: URL)]
+    if let directory {
+        let canonical = canonicalizePath(directory)
+        var urls: [URL] = []
+        if let url = findProjectDirectory(for: canonical) {
+            urls.append(url)
+        }
+        if includeWorktrees {
+            for worktree in await gitWorktreePaths(cwd: canonical) where worktree != canonical {
+                if let url = findProjectDirectory(for: worktree), !urls.contains(url) {
+                    urls.append(url)
                 }
             }
-            return urls.map { (canonical, $0) }
         }
-
+        projectDirectories = urls.map { (canonical, $0) }
+    } else {
         let base = projectsDirectory()
         let urls = (try? FileManager.default.contentsOfDirectory(at: base, includingPropertiesForKeys: nil)) ?? []
-        return urls.map { (nil, $0) }
-    }()
+        projectDirectories = urls.map { (nil, $0) }
+    }
 
     var sessions: [SDKSessionInfo] = []
     for (path, projectDirectory) in projectDirectories {
-        sessions.append(contentsOf: readSessions(from: projectDirectory, projectPath: path))
+        let projectSessions = await readSessions(from: projectDirectory, projectPath: path)
+        sessions.append(contentsOf: projectSessions)
     }
 
     var deduped: [String: SDKSessionInfo] = [:]
@@ -60,8 +60,8 @@ func getSessionMessagesImpl(
     directory: String? = nil,
     limit: Int? = nil,
     offset: Int = 0
-) -> [SessionTranscriptMessage] {
-    guard isValidSessionUUID(sessionID), let content = readSessionFile(sessionID: sessionID, directory: directory) else {
+) async -> [SessionTranscriptMessage] {
+    guard isValidSessionUUID(sessionID), let content = await readSessionFile(sessionID: sessionID, directory: directory) else {
         return []
     }
 
@@ -113,17 +113,15 @@ private func findProjectDirectory(for path: String) -> URL? {
     return nil
 }
 
-private func gitWorktreePaths(cwd: String) -> [String] {
+private func gitWorktreePaths(cwd: String) async -> [String] {
     do {
-        let result = try runSync {
-            try await Subprocess.run(
-                .name("env"),
-                arguments: ["git", "worktree", "list", "--porcelain"],
-                workingDirectory: FilePath(cwd),
-                output: .string(limit: 131_072),
-                error: .discarded
-            )
-        }
+        let result = try await Subprocess.run(
+            .name("env"),
+            arguments: ["git", "worktree", "list", "--porcelain"],
+            workingDirectory: FilePath(cwd),
+            output: .string(limit: 131_072),
+            error: .discarded
+        )
         guard
             result.terminationStatus.isSuccess,
             let output = result.standardOutput
@@ -138,7 +136,7 @@ private func gitWorktreePaths(cwd: String) -> [String] {
     }
 }
 
-private func readSessions(from directory: URL, projectPath: String?) -> [SDKSessionInfo] {
+private func readSessions(from directory: URL, projectPath: String?) async -> [SDKSessionInfo] {
     guard let entries = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey], options: [.skipsHiddenFiles]) else {
         return []
     }
@@ -232,7 +230,7 @@ private func extractFirstPrompt(from lines: [Substring]) -> String? {
 
 private typealias TranscriptEntry = [String: JSONValue]
 
-private func readSessionFile(sessionID: String, directory: String?) -> String? {
+private func readSessionFile(sessionID: String, directory: String?) async -> String? {
     let fileName = "\(sessionID).jsonl"
     if let directory, let projectDirectory = findProjectDirectory(for: canonicalizePath(directory)) {
         let url = projectDirectory.appendingPathComponent(fileName)
@@ -339,42 +337,4 @@ private func decodeJSONStringLiteralContents(_ value: String) -> String {
         return value
     }
     return decoded
-}
-
-private func runSync<T: Sendable>(_ operation: @escaping @Sendable () async throws -> T) throws -> T {
-    let box = SyncResultBox<T>()
-
-    Task.detached {
-        defer { box.signal() }
-        do {
-            let value = try await operation()
-            box.result = .success(value)
-        } catch {
-            box.result = .failure(error)
-        }
-    }
-
-    return try box.wait()
-}
-
-private final class SyncResultBox<T: Sendable>: @unchecked Sendable {
-    private let semaphore = DispatchSemaphore(value: 0)
-    private let queue = DispatchQueue(label: "ClaudeAgent.Sessions.runSync")
-    private var storage: Result<T, Error>?
-
-    var result: Result<T, Error> {
-        get { queue.sync { storage! } }
-        set { queue.sync { storage = newValue } }
-    }
-
-    func signal() {
-        semaphore.signal()
-    }
-
-    func wait() throws -> T {
-        semaphore.wait()
-        return try queue.sync {
-            try storage!.get()
-        }
-    }
 }

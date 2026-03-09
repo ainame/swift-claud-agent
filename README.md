@@ -104,9 +104,11 @@ Historical sessions can be inspected without starting a subprocess:
 ```swift
 import ClaudeAgent
 
-let sessions = ClaudeAgent.listSessions()
-let messages = ClaudeAgent.getSessionMessages(sessionID: sessions[0].sessionID)
+let sessions = await ClaudeAgent.listSessions()
+let messages = await ClaudeAgent.getSessionMessages(sessionID: sessions[0].sessionID)
 ```
+
+Session helpers are best-effort and follow the Python SDK behavior: missing sessions or transcript data return empty arrays.
 
 ## Demo
 

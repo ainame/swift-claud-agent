@@ -23,6 +23,7 @@ All notable changes to this project will be documented in this file.
 - Clarified the public API split:
   - `ClaudeAgent` is the static namespace for one-shot and offline helpers
   - `ClaudeAgentClient` is the connected stateful client for multi-turn interaction
+- `ClaudeAgent.listSessions(...)` and `ClaudeAgent.getSessionMessages(...)` are now async and preserve Python-style best-effort lookup semantics by returning empty arrays when session data is unavailable
 
 ## 0.0.1
 

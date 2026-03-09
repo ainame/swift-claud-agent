@@ -26,8 +26,8 @@ public enum ClaudeAgent {
         directory: String? = nil,
         limit: Int? = nil,
         includeWorktrees: Bool = true
-    ) -> [SDKSessionInfo] {
-        listSessionsImpl(directory: directory, limit: limit, includeWorktrees: includeWorktrees)
+    ) async -> [SDKSessionInfo] {
+        await listSessionsImpl(directory: directory, limit: limit, includeWorktrees: includeWorktrees)
     }
 
     public static func getSessionMessages(
@@ -35,7 +35,7 @@ public enum ClaudeAgent {
         directory: String? = nil,
         limit: Int? = nil,
         offset: Int = 0
-    ) -> [SessionTranscriptMessage] {
-        getSessionMessagesImpl(sessionID: sessionID, directory: directory, limit: limit, offset: offset)
+    ) async -> [SessionTranscriptMessage] {
+        await getSessionMessagesImpl(sessionID: sessionID, directory: directory, limit: limit, offset: offset)
     }
 }
