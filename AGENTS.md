@@ -30,6 +30,9 @@ These instructions apply to the entire repository.
   - Missing sessions, transcripts, or config data should resolve to empty arrays rather than errors when practical.
 - Do not replace the subprocess transport architecture unless a missing upstream feature requires it.
 - Preserve attribution and licensing files.
+- When parity work advances the upstream Python baseline, update `NOTICE` and `README.md` together:
+  - `NOTICE` should record the exact upstream commit and, if available, the matching release tag.
+  - `README.md` should include a short baseline note that matches `NOTICE`.
 
 ## Verification
 
