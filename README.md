@@ -122,6 +122,8 @@ swift run --package-path Demo ClaudeAgentDemo "Hello from Swift"
 
 This repository is based on the OSS Python SDK and follows its license and attribution requirements.
 
+This Swift package is released under the MIT License. Attribution for portions derived from the upstream Python SDK is included in `NOTICE`.
+
 - License: [LICENSE](/Users/ainame/ghq/github.com/ainame/swift-claude-agent/LICENSE)
 - Attribution: [NOTICE](/Users/ainame/ghq/github.com/ainame/swift-claude-agent/NOTICE)
 - Upstream reference: [anthropics/claude-agent-sdk-python](https://github.com/anthropics/claude-agent-sdk-python)
