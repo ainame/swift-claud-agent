@@ -2,21 +2,42 @@ import Foundation
 
 private let sessionUUIDPattern = try! NSRegularExpression(pattern: "^[0-9a-fA-F-]{36}$")
 
+extension ClaudeAgent {
+    public static func listSessions(
+        directory: String? = nil,
+        limit: Int? = nil,
+        includeWorktrees: Bool = true
+    ) -> [SDKSessionInfo] {
+        listSessionsImpl(directory: directory, limit: limit, includeWorktrees: includeWorktrees)
+    }
+
+    public static func getSessionMessages(
+        sessionID: String,
+        directory: String? = nil,
+        limit: Int? = nil,
+        offset: Int = 0
+    ) -> [SessionTranscriptMessage] {
+        getSessionMessagesImpl(sessionID: sessionID, directory: directory, limit: limit, offset: offset)
+    }
+}
+
+@available(*, deprecated, message: "Use ClaudeAgent.listSessions(directory:limit:includeWorktrees:) instead.")
 public func listSessions(
     directory: String? = nil,
     limit: Int? = nil,
     includeWorktrees: Bool = true
 ) -> [SDKSessionInfo] {
-    listSessionsImpl(directory: directory, limit: limit, includeWorktrees: includeWorktrees)
+    ClaudeAgent.listSessions(directory: directory, limit: limit, includeWorktrees: includeWorktrees)
 }
 
+@available(*, deprecated, message: "Use ClaudeAgent.getSessionMessages(sessionID:directory:limit:offset:) instead.")
 public func getSessionMessages(
     sessionID: String,
     directory: String? = nil,
     limit: Int? = nil,
     offset: Int = 0
 ) -> [SessionTranscriptMessage] {
-    getSessionMessagesImpl(sessionID: sessionID, directory: directory, limit: limit, offset: offset)
+    ClaudeAgent.getSessionMessages(sessionID: sessionID, directory: directory, limit: limit, offset: offset)
 }
 
 func listSessionsImpl(

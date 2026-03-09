@@ -11,7 +11,7 @@ func queryStreamsAssistantAndResultMessages() async throws {
     )
 
     var received: [Message] = []
-    for try await message in query(prompt: "hello", options: options) {
+    for try await message in ClaudeAgent.query(prompt: "hello", options: options) {
         received.append(message)
     }
 
@@ -103,7 +103,7 @@ func hookCallbacksAreInvokedThroughControlProtocol() async throws {
     )
 
     var messages: [Message] = []
-    for try await message in query(prompt: "hook-test", options: options) {
+    for try await message in ClaudeAgent.query(prompt: "hook-test", options: options) {
         messages.append(message)
     }
 
@@ -130,7 +130,7 @@ func canUseToolCallbacksAreInvokedThroughControlProtocol() async throws {
     )
 
     var messages: [Message] = []
-    for try await message in query(prompt: "permission-test", options: options) {
+    for try await message in ClaudeAgent.query(prompt: "permission-test", options: options) {
         messages.append(message)
     }
 
@@ -175,7 +175,7 @@ func sdkMCPServerReceivesToolCalls() async throws {
     )
 
     var messages: [Message] = []
-    for try await message in query(prompt: "mcp-test", options: options) {
+    for try await message in ClaudeAgent.query(prompt: "mcp-test", options: options) {
         messages.append(message)
     }
 
@@ -226,7 +226,7 @@ func permissionSuggestionsDecodeToTypedUpdates() async throws {
         skipVersionCheck: true
     )
 
-    for try await _ in query(prompt: "typed-suggestions", options: options) {}
+    for try await _ in ClaudeAgent.query(prompt: "typed-suggestions", options: options) {}
 
     let updates = await tracker.permissionUpdates
     #expect(updates.count == 1)
@@ -310,7 +310,7 @@ func queryParsesTypedTaskAndStreamMessages() async throws {
         skipVersionCheck: true
     )
 
-    let messages = try await collectMessages(from: query(prompt: "events", options: options))
+    let messages = try await collectMessages(from: ClaudeAgent.query(prompt: "events", options: options))
     #expect(messages.count == 6)
 
     if case let .taskStarted(message) = messages[0] {
@@ -412,7 +412,7 @@ func commandLineAndInitializePayloadEncodeParityOptions() async throws {
         skipVersionCheck: true
     )
 
-    for try await _ in query(prompt: "argv", options: options) {}
+    for try await _ in ClaudeAgent.query(prompt: "argv", options: options) {}
 
     let entries = try readMockLogEntries(at: logURL)
     let argv = try #require(entries.first(where: { $0["argv"] != nil })?["argv"]?.arrayValue).compactMap(\.stringValue)
@@ -506,7 +506,7 @@ struct SessionHelperTests {
                 modificationDate: Date(timeIntervalSince1970: 3_000)
             )
 
-            let sessions = listSessions(directory: projectPath, includeWorktrees: false)
+            let sessions = ClaudeAgent.listSessions(directory: projectPath, includeWorktrees: false)
             #expect(sessions.count == 1)
             guard let session = sessions.first else { return }
             #expect(session.sessionID == sessionID)
@@ -561,7 +561,7 @@ struct SessionHelperTests {
                 modificationDate: Date()
             )
 
-            let messages = getSessionMessages(sessionID: sessionID, directory: projectPath)
+            let messages = ClaudeAgent.getSessionMessages(sessionID: sessionID, directory: projectPath)
             #expect(messages.count == 2)
             guard messages.count == 2 else { return }
             #expect(messages[0].type == .user)

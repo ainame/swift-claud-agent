@@ -10,7 +10,7 @@ The library is intended to provide near-public parity with the OSS Python SDK wh
 
 Supported today:
 
-- one-shot `query(...)` requests
+- one-shot `ClaudeAgent.query(...)` requests
 - multi-turn `ClaudeAgentClient`
 - typed streamed messages, including task lifecycle and stream events
 - control protocol support
@@ -58,7 +58,7 @@ Then depend on the product:
 ```swift
 import ClaudeAgent
 
-for try await message in query(prompt: "Summarize the current directory") {
+for try await message in ClaudeAgent.query(prompt: "Summarize the current directory") {
     switch message {
     case .assistant(let assistant):
         for block in assistant.content {
@@ -104,8 +104,8 @@ Historical sessions can be inspected without starting a subprocess:
 ```swift
 import ClaudeAgent
 
-let sessions = listSessions()
-let messages = getSessionMessages(sessionID: sessions[0].sessionID)
+let sessions = ClaudeAgent.listSessions()
+let messages = ClaudeAgent.getSessionMessages(sessionID: sessions[0].sessionID)
 ```
 
 ## Demo
