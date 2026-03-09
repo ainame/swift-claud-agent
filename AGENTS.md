@@ -8,6 +8,7 @@ These instructions apply to the entire repository.
 
 - This repository is a Swift port of the OSS Claude Agent SDK for Python.
 - The Python SDK is the public-surface source of truth.
+- Preserve a Swift-native API shape where it improves ergonomics without dropping major Python-visible capabilities.
 
 ## Technical Requirements
 
@@ -19,8 +20,14 @@ These instructions apply to the entire repository.
 ## Implementation Rules
 
 - Preserve API parity with the OSS Python SDK where it makes sense in Swift.
+- Keep the current public API split:
+  - `ClaudeAgent` is the static namespace for one-shot and offline helpers.
+  - `ClaudeAgentClient` is the connected stateful client for multi-turn interaction.
 - Prefer strongly typed Swift models for stable protocol fields.
 - Keep intentionally open-ended protocol payloads as flexible JSON representations when narrowing them would be brittle.
+- Keep session helper behavior aligned with Python:
+  - `ClaudeAgent.listSessions(...)` and `ClaudeAgent.getSessionMessages(...)` are async.
+  - Missing sessions, transcripts, or config data should resolve to empty arrays rather than errors when practical.
 - Do not replace the subprocess transport architecture unless a missing upstream feature requires it.
 - Preserve attribution and licensing files.
 
@@ -29,6 +36,7 @@ These instructions apply to the entire repository.
 - Run `swift test` for behavior changes.
 - Run `swift build` before finishing substantial implementation work.
 - If a change affects command-line encoding, control protocol handling, or session parsing, add or update tests.
+- If a change affects the public API, update `README.md` and `CHANGELOG.md` in the same change.
 
 ## Git Workflow
 
