@@ -1,0 +1,36 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+## 0.0.2
+
+### Breaking Changes
+
+- Removed the legacy top-level free functions:
+  - `query(prompt:options:)`
+  - `listSessions(directory:limit:includeWorktrees:)`
+  - `getSessionMessages(sessionID:directory:limit:offset:)`
+- Removed the legacy static session helpers from `ClaudeAgentClient`:
+  - `ClaudeAgentClient.listSessions(...)`
+  - `ClaudeAgentClient.getSessionMessages(...)`
+- Static, stateless APIs now live under `ClaudeAgent`:
+  - `ClaudeAgent.query(...)`
+  - `ClaudeAgent.listSessions(...)`
+  - `ClaudeAgent.getSessionMessages(...)`
+
+### Changed
+
+- Clarified the public API split:
+  - `ClaudeAgent` is the static namespace for one-shot and offline helpers
+  - `ClaudeAgentClient` is the connected stateful client for multi-turn interaction
+
+## 0.0.1
+
+### Added
+
+- Initial public Swift package release
+- One-shot query API and connected client API
+- Typed stream-json message models
+- Control protocol support, hooks, permission callbacks, and SDK MCP support
+- Typed session inspection helpers
+- Demo executable package
