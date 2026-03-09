@@ -1,29 +1,127 @@
 # ClaudeAgent for Swift
 
-Swift port of the OSS [Claude Agent SDK for Python](https://github.com/anthropics/claude-agent-sdk-python), implemented with [swift-subprocess](https://github.com/swiftlang/swift-subprocess) for process management.
+Swift port of the OSS [Claude Agent SDK for Python](https://github.com/anthropics/claude-agent-sdk-python).
 
-This package targets Swift 6.2 and supports macOS and Linux.
+This package talks to the local `claude` CLI over the SDK `stream-json` protocol and uses [swift-subprocess](https://github.com/swiftlang/swift-subprocess) for process management.
 
-The current implementation now covers near-public parity with the OSS Python SDK:
+## Status
 
-- typed message models for `stream-json` output
-- typed task lifecycle and partial stream event messages
-- typed CLI options
-- typed permission update models
-- typed MCP status, status config, tool annotation, and server info models
-- typed agent definitions for initialize
-- one-shot `query()` requests
-- a stateful `ClaudeAgentClient` for multi-turn sessions
-- `ClaudeAgentClient.receiveResponse()` convenience streaming
-- typed session listing and transcript helpers via `listSessions()` and `getSessionMessages()`
-- streaming control protocol initialization
-- tool permission callbacks
+The library is intended to provide near-public parity with the OSS Python SDK while keeping a Swift-native API shape where appropriate.
+
+Supported today:
+
+- one-shot `query(...)` requests
+- multi-turn `ClaudeAgentClient`
+- typed streamed messages, including task lifecycle and stream events
+- control protocol support
 - hook callbacks
+- `canUseTool` callbacks
 - in-process SDK MCP servers
-- client control commands such as interrupt, model switching, rewinds, and MCP status
+- typed MCP status and server info APIs
+- typed session listing and transcript helpers
 
-The remaining intentionally loose areas are the same ones that are open-ended in the upstream protocol: arbitrary user JSON schemas, future hook payload extensions, and future MCP config/status variants.
+Some protocol areas remain intentionally flexible because the upstream wire format is open-ended:
 
-For a minimal executable example, see [Demo/Package.swift](/Users/ainame/ghq/github.com/ainame/swift-claude-agent/Demo/Package.swift) and [Demo/Sources/ClaudeAgentDemo/App.swift](/Users/ainame/ghq/github.com/ainame/swift-claude-agent/Demo/Sources/ClaudeAgentDemo/App.swift).
+- user-provided JSON schemas
+- future hook payload extensions
+- future MCP config and status variants
 
-See [NOTICE](/Users/ainame/ghq/github.com/ainame/swift-claude-agent/NOTICE) for attribution and upstream references.
+## Requirements
+
+- Swift 6.2
+- macOS 13+ or Linux
+- `claude` available on `PATH`
+
+## Installation
+
+Add the package dependency to your `Package.swift`:
+
+```swift
+dependencies: [
+    .package(url: "https://github.com/ainame/swift-claude-agent.git", branch: "main")
+]
+```
+
+Then depend on the product:
+
+```swift
+.target(
+    name: "YourTarget",
+    dependencies: [
+        .product(name: "ClaudeAgent", package: "swift-claude-agent")
+    ]
+)
+```
+
+## Quick Start
+
+```swift
+import ClaudeAgent
+
+for try await message in query(prompt: "Summarize the current directory") {
+    switch message {
+    case .assistant(let assistant):
+        for block in assistant.content {
+            if case .text(let text) = block {
+                print(text.text)
+            }
+        }
+    case .result(let result):
+        print("Session:", result.sessionID)
+    default:
+        break
+    }
+}
+```
+
+## Streaming Client
+
+Use `ClaudeAgentClient` when you want a persistent connection and multiple turns:
+
+```swift
+import ClaudeAgent
+
+let client = ClaudeAgentClient(
+    options: ClaudeAgentOptions(
+        permissionMode: .acceptEdits
+    )
+)
+
+try await client.connect()
+defer { try? await client.disconnect() }
+
+try await client.query(prompt: "Inspect this project", sessionID: "demo-session")
+
+for try await message in await client.receiveResponse() {
+    print(message)
+}
+```
+
+## Sessions
+
+Historical sessions can be inspected without starting a subprocess:
+
+```swift
+import ClaudeAgent
+
+let sessions = listSessions()
+let messages = getSessionMessages(sessionID: sessions[0].sessionID)
+```
+
+## Demo
+
+A minimal executable example lives in [Demo/Package.swift](/Users/ainame/ghq/github.com/ainame/swift-claude-agent/Demo/Package.swift) and [Demo/Sources/ClaudeAgentDemo/App.swift](/Users/ainame/ghq/github.com/ainame/swift-claude-agent/Demo/Sources/ClaudeAgentDemo/App.swift).
+
+Run it with:
+
+```bash
+swift run --package-path Demo ClaudeAgentDemo "Hello from Swift"
+```
+
+## Attribution and License
+
+This repository is based on the OSS Python SDK and follows its license and attribution requirements.
+
+- License: [LICENSE](/Users/ainame/ghq/github.com/ainame/swift-claude-agent/LICENSE)
+- Attribution: [NOTICE](/Users/ainame/ghq/github.com/ainame/swift-claude-agent/NOTICE)
+- Upstream reference: [anthropics/claude-agent-sdk-python](https://github.com/anthropics/claude-agent-sdk-python)
