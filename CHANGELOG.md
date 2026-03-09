@@ -30,6 +30,7 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - Initial public Swift package release
+- Initial upstream parity baseline recorded against Claude Agent SDK for Python `v0.1.48` (`d6f035259f2d7ac0ec284fc1aa1211ac2cd7ca8b`)
 - One-shot query API and connected client API
 - Typed stream-json message models
 - Control protocol support, hooks, permission callbacks, and SDK MCP support
