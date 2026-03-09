@@ -12,7 +12,7 @@ public func query(
             do {
                 try await process.start()
                 try await process.send(prompt: prompt)
-                try await process.finishInput()
+                try await process.finishInput(waitForFirstResultIfNeeded: true)
                 try await process.waitForExit()
             } catch {
                 await relay.finish(throwing: error)

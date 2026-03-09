@@ -78,34 +78,22 @@ actor StderrBuffer {
     }
 }
 
-actor ExecutionHandle {
-    private var execution: Execution?
-
-    func set(_ execution: Execution) {
-        self.execution = execution
-    }
-
-    func interrupt() throws {
-        guard let execution else {
-            throw ClaudeAgentError.processNotRunning
-        }
-        #if os(Windows)
-        throw ClaudeAgentError.processNotRunning
-        #else
-        try execution.send(signal: .interrupt, toProcessGroup: true)
-        #endif
-    }
-}
-
 actor ClaudeAgentProcess {
     private static let minimumCLIVersion = "2.0.0"
+    private static let inputCloseTimeoutNanoseconds: UInt64 = 60_000_000_000
 
     private let options: ClaudeAgentOptions
     private let relay: MessageRelay
     private let input = InputRelay()
     private let stderr: StderrBuffer
-    private let execution = ExecutionHandle()
+
     private var task: Task<Void, Error>?
+    private var requestCounter = 0
+    private var hookCallbacks: [String: HookCallback] = [:]
+    private var pendingControlResponses: [String: CheckedContinuation<[String: JSONValue], Error>] = [:]
+    private var firstResultSeen = false
+    private var firstResultWaiters: [CheckedContinuation<Void, Never>] = []
+    private var initializationResult: [String: JSONValue]?
 
     init(options: ClaudeAgentOptions, relay: MessageRelay) {
         self.options = options
@@ -119,25 +107,25 @@ actor ClaudeAgentProcess {
         if !options.skipVersionCheck {
             try await validateVersionIfNeeded()
         }
+        if options.canUseTool != nil, options.permissionPromptToolName != nil {
+            throw ClaudeAgentError.invalidMessage("canUseTool and permissionPromptToolName cannot be used together")
+        }
 
         let arguments = try buildArguments()
         let executable = try resolveExecutable()
         let environment = buildEnvironment()
         let workingDirectory = options.cwd.map { FilePath($0) }
-        let relay = self.relay
         let inputStream = self.input.stream
         let stderrBuffer = self.stderr
-        let executionHandle = self.execution
 
         task = Task {
             let result = try await Subprocess.run(
                 executable,
                 arguments: Arguments(arguments),
                 environment: environment,
-                workingDirectory: workingDirectory
-            ) { execution, standardInput, standardOutput, standardError in
-                await executionHandle.set(execution)
-
+                workingDirectory: workingDirectory,
+                preferredBufferSize: 1
+            ) { _, standardInput, standardOutput, standardError in
                 try await withThrowingTaskGroup(of: Void.self) { group in
                     group.addTask {
                         for await command in inputStream {
@@ -154,9 +142,7 @@ actor ClaudeAgentProcess {
 
                     group.addTask {
                         for try await line in standardOutput.lines() {
-                            if let message = try MessageParser.parse(line: line) {
-                                await relay.yield(message)
-                            }
+                            try await self.handleOutputLine(line)
                         }
                     }
 
@@ -170,10 +156,12 @@ actor ClaudeAgentProcess {
                 }
             }
 
+            self.failPendingRequestsIfNeeded(nil)
+
             if result.terminationStatus.isSuccess {
-                await relay.finish()
+                await self.relay.finish()
             } else {
-                await relay.finish(
+                await self.relay.finish(
                     throwing: ClaudeAgentError.processExited(
                         result.terminationStatus,
                         await stderrBuffer.combined()
@@ -181,6 +169,8 @@ actor ClaudeAgentProcess {
                 )
             }
         }
+
+        try await initialize()
     }
 
     func send(prompt: String, sessionID: String = "") async throws {
@@ -193,16 +183,14 @@ actor ClaudeAgentProcess {
             ],
             "parent_tool_use_id": nil,
         ]
-        let line = try encodeJSONObject(payload)
-        await input.write(line + "\n")
+        try await writeJSONObject(payload)
     }
 
-    func finishInput() async throws {
+    func finishInput(waitForFirstResultIfNeeded: Bool = false) async throws {
+        if waitForFirstResultIfNeeded, requiresBidirectionalInputHold {
+            await waitForFirstResult(timeoutNanoseconds: Self.inputCloseTimeoutNanoseconds)
+        }
         await input.finish()
-    }
-
-    func interrupt() async throws {
-        try await execution.interrupt()
     }
 
     func waitForExit() async throws {
@@ -210,6 +198,407 @@ actor ClaudeAgentProcess {
             throw ClaudeAgentError.processNotRunning
         }
         try await task.value
+    }
+
+    func interrupt() async throws {
+        _ = try await sendControlRequest(["subtype": "interrupt"])
+    }
+
+    func setPermissionMode(_ mode: PermissionMode) async throws {
+        _ = try await sendControlRequest(["subtype": "set_permission_mode", "mode": mode.rawValue])
+    }
+
+    func setModel(_ model: String?) async throws {
+        _ = try await sendControlRequest(["subtype": "set_model", "model": model as Any])
+    }
+
+    func rewindFiles(userMessageID: String) async throws {
+        _ = try await sendControlRequest(["subtype": "rewind_files", "user_message_id": userMessageID])
+    }
+
+    func reconnectMCPServer(_ serverName: String) async throws {
+        _ = try await sendControlRequest(["subtype": "mcp_reconnect", "serverName": serverName])
+    }
+
+    func toggleMCPServer(_ serverName: String, enabled: Bool) async throws {
+        _ = try await sendControlRequest(["subtype": "mcp_toggle", "serverName": serverName, "enabled": enabled])
+    }
+
+    func stopTask(_ taskID: String) async throws {
+        _ = try await sendControlRequest(["subtype": "stop_task", "task_id": taskID])
+    }
+
+    func getMCPStatus() async throws -> [String: JSONValue] {
+        try await sendControlRequest(["subtype": "mcp_status"])
+    }
+
+    func getServerInfo() -> [String: JSONValue]? {
+        initializationResult
+    }
+
+    private var requiresBidirectionalInputHold: Bool {
+        options.canUseTool != nil || !options.hooks.isEmpty || !sdkServers.isEmpty
+    }
+
+    private var sdkServers: [String: SDKMCPServer] {
+        options.mcpServers.compactMapValues(\.sdkServer)
+    }
+
+    private func initialize() async throws {
+        hookCallbacks.removeAll()
+
+        var hooksConfig: [String: Any] = [:]
+        if !options.hooks.isEmpty {
+            for event in HookEvent.allCases {
+                guard let matchers = options.hooks[event], !matchers.isEmpty else { continue }
+                var encodedMatchers: [[String: Any]] = []
+                for matcher in matchers {
+                    var callbackIDs: [String] = []
+                    for callback in matcher.hooks {
+                        let callbackID = "hook_\(hookCallbacks.count)"
+                        hookCallbacks[callbackID] = callback
+                        callbackIDs.append(callbackID)
+                    }
+                    var entry: [String: Any] = [
+                        "hookCallbackIds": callbackIDs,
+                    ]
+                    if let matcher = matcher.matcher {
+                        entry["matcher"] = matcher
+                    }
+                    if let timeout = matcher.timeout {
+                        entry["timeout"] = timeout
+                    }
+                    encodedMatchers.append(entry)
+                }
+                hooksConfig[event.rawValue] = encodedMatchers
+            }
+        }
+
+        let request: [String: Any?] = [
+            "subtype": "initialize",
+            "hooks": hooksConfig.isEmpty ? nil : hooksConfig,
+        ]
+        let response = try await sendControlRequest(request)
+        initializationResult = response
+    }
+
+    private func handleOutputLine(_ line: String) async throws {
+        let json = try parseJSONObject(line)
+        guard let type = json["type"]?.stringValue else {
+            throw ClaudeAgentError.invalidMessage("missing type field")
+        }
+
+        switch type {
+        case "control_response":
+            try handleControlResponse(json)
+        case "control_request":
+            try await handleIncomingControlRequest(json)
+        case "control_cancel_request":
+            break
+        case "result":
+            markFirstResult()
+            if let message = try MessageParser.parse(line: line) {
+                await relay.yield(message)
+            }
+        default:
+            if let message = try MessageParser.parse(line: line) {
+                await relay.yield(message)
+            }
+        }
+    }
+
+    private func handleControlResponse(_ json: [String: JSONValue]) throws {
+        guard
+            let response = json["response"]?.objectValue,
+            let requestID = response["request_id"]?.stringValue
+        else {
+            throw ClaudeAgentError.invalidMessage("control response missing request_id")
+        }
+
+        let continuation = pendingControlResponses.removeValue(forKey: requestID)
+        guard let continuation else { return }
+
+        if response["subtype"]?.stringValue == "error" {
+            continuation.resume(throwing: ClaudeAgentError.invalidMessage(response["error"]?.stringValue ?? "Unknown control error"))
+            return
+        }
+
+        continuation.resume(returning: response["response"]?.objectValue ?? [:])
+    }
+
+    private func handleIncomingControlRequest(_ json: [String: JSONValue]) async throws {
+        guard
+            let requestID = json["request_id"]?.stringValue,
+            let request = json["request"]?.objectValue,
+            let subtype = request["subtype"]?.stringValue
+        else {
+            throw ClaudeAgentError.invalidMessage("control request missing fields")
+        }
+
+        do {
+            let responseData: [String: Any]
+            switch subtype {
+            case "can_use_tool":
+                responseData = try await handleCanUseToolRequest(request)
+            case "hook_callback":
+                responseData = try await handleHookCallbackRequest(request)
+            case "mcp_message":
+                responseData = try await handleMCPControlRequest(request)
+            default:
+                throw ClaudeAgentError.invalidMessage("Unsupported control request subtype: \(subtype)")
+            }
+
+            try await writeJSONObject([
+                "type": "control_response",
+                "response": [
+                    "subtype": "success",
+                    "request_id": requestID,
+                    "response": responseData,
+                ],
+            ])
+        } catch {
+            try await writeJSONObject([
+                "type": "control_response",
+                "response": [
+                    "subtype": "error",
+                    "request_id": requestID,
+                    "error": String(describing: error.localizedDescription),
+                ],
+            ])
+        }
+    }
+
+    private func handleCanUseToolRequest(_ request: [String: JSONValue]) async throws -> [String: Any] {
+        guard let callback = options.canUseTool else {
+            throw ClaudeAgentError.invalidMessage("canUseTool callback is not configured")
+        }
+        guard
+            let toolName = request["tool_name"]?.stringValue,
+            let input = request["input"]?.objectValue
+        else {
+            throw ClaudeAgentError.invalidMessage("can_use_tool request missing fields")
+        }
+
+        let context = ToolPermissionContext(
+            signal: nil,
+            suggestions: request["permission_suggestions"]?.arrayValue ?? []
+        )
+        let result = try await callback(toolName, input, context)
+        switch result {
+        case .allow(let updatedInput, let updatedPermissions):
+            var response: [String: Any] = [
+                "behavior": "allow",
+                "updatedInput": (updatedInput ?? input).mapValues(\.foundationValue),
+            ]
+            if let updatedPermissions {
+                response["updatedPermissions"] = updatedPermissions.map(\.foundationValue)
+            }
+            return response
+        case .deny(let message, let interrupt):
+            var response: [String: Any] = [
+                "behavior": "deny",
+                "message": message,
+            ]
+            if interrupt {
+                response["interrupt"] = true
+            }
+            return response
+        }
+    }
+
+    private func handleHookCallbackRequest(_ request: [String: JSONValue]) async throws -> [String: Any] {
+        guard let callbackID = request["callback_id"]?.stringValue else {
+            throw ClaudeAgentError.invalidMessage("hook_callback missing callback_id")
+        }
+        guard let callback = hookCallbacks[callbackID] else {
+            throw ClaudeAgentError.invalidMessage("No hook callback for id \(callbackID)")
+        }
+        let input = request["input"]?.objectValue ?? [:]
+        let toolUseID = request["tool_use_id"]?.stringValue
+        let output = try await callback(input, toolUseID, HookContext())
+
+        var converted: [String: Any] = [:]
+        for (key, value) in output {
+            switch key {
+            case "async_":
+                converted["async"] = value.foundationValue
+            case "continue_":
+                converted["continue"] = value.foundationValue
+            default:
+                converted[key] = value.foundationValue
+            }
+        }
+        return converted
+    }
+
+    private func handleMCPControlRequest(_ request: [String: JSONValue]) async throws -> [String: Any] {
+        guard
+            let serverName = request["server_name"]?.stringValue,
+            let message = request["message"]?.objectValue
+        else {
+            throw ClaudeAgentError.invalidMessage("mcp_message missing fields")
+        }
+
+        let response = try await handleSDKMCPRequest(serverName: serverName, message: message)
+        return ["mcp_response": response]
+    }
+
+    private func handleSDKMCPRequest(serverName: String, message: [String: JSONValue]) async throws -> [String: Any] {
+        guard let server = sdkServers[serverName] else {
+            return [
+                "jsonrpc": "2.0",
+                "id": message["id"]?.foundationValue ?? NSNull(),
+                "error": [
+                    "code": -32601,
+                    "message": "Server '\(serverName)' not found",
+                ],
+            ]
+        }
+
+        let method = message["method"]?.stringValue ?? ""
+        let id = message["id"]?.foundationValue ?? NSNull()
+        let params = message["params"]?.objectValue ?? [:]
+
+        switch method {
+        case "initialize":
+            return [
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": [
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": ["tools": [:]],
+                    "serverInfo": [
+                        "name": server.name,
+                        "version": server.version,
+                    ],
+                ],
+            ]
+        case "tools/list":
+            let tools = server.tools.map { tool -> [String: Any] in
+                var result: [String: Any] = [
+                    "name": tool.name,
+                    "description": tool.description,
+                    "inputSchema": tool.inputSchema.mapValues(\.foundationValue),
+                ]
+                if let annotations = tool.annotations {
+                    result["annotations"] = annotations.mapValues(\.foundationValue)
+                }
+                return result
+            }
+            return [
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": ["tools": tools],
+            ]
+        case "tools/call":
+            guard
+                let name = params["name"]?.stringValue,
+                let tool = server.tools.first(where: { $0.name == name })
+            else {
+                return [
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "error": [
+                        "code": -32601,
+                        "message": "Tool not found",
+                    ],
+                ]
+            }
+            let arguments = params["arguments"]?.objectValue ?? [:]
+            let toolResult = try await tool.handler(arguments)
+            var result: [String: Any] = [
+                "content": toolResult.content.map(\.foundationValue),
+            ]
+            if toolResult.isError {
+                result["is_error"] = true
+            }
+            return [
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": result,
+            ]
+        case "notifications/initialized":
+            return ["jsonrpc": "2.0", "result": [:]]
+        default:
+            return [
+                "jsonrpc": "2.0",
+                "id": id,
+                "error": [
+                    "code": -32601,
+                    "message": "Method '\(method)' not found",
+                ],
+            ]
+        }
+    }
+
+    private func sendControlRequest(_ request: [String: Any?]) async throws -> [String: JSONValue] {
+        let requestID = nextRequestID()
+        let response = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<[String: JSONValue], Error>) in
+            pendingControlResponses[requestID] = continuation
+            Task {
+                do {
+                    try await writeJSONObject([
+                        "type": "control_request",
+                        "request_id": requestID,
+                        "request": request,
+                    ])
+                } catch {
+                    let continuation = self.pendingControlResponses.removeValue(forKey: requestID)
+                    continuation?.resume(throwing: error)
+                }
+            }
+        }
+        return response
+    }
+
+    private func nextRequestID() -> String {
+        requestCounter += 1
+        let suffix = UUID().uuidString.prefix(8)
+        return "req_\(requestCounter)_\(suffix)"
+    }
+
+    private func waitForFirstResult(timeoutNanoseconds: UInt64) async {
+        if firstResultSeen {
+            return
+        }
+
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask {
+                await self.waitForFirstResultSignal()
+            }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: timeoutNanoseconds)
+            }
+            await group.next()
+            group.cancelAll()
+        }
+    }
+
+    private func waitForFirstResultSignal() async {
+        if firstResultSeen {
+            return
+        }
+        await withCheckedContinuation { continuation in
+            firstResultWaiters.append(continuation)
+        }
+    }
+
+    private func markFirstResult() {
+        firstResultSeen = true
+        let waiters = firstResultWaiters
+        firstResultWaiters.removeAll()
+        for waiter in waiters {
+            waiter.resume()
+        }
+    }
+
+    private func failPendingRequestsIfNeeded(_ error: Error?) {
+        let pending = pendingControlResponses
+        pendingControlResponses.removeAll()
+        for (_, continuation) in pending {
+            continuation.resume(throwing: error ?? ClaudeAgentError.processNotRunning)
+        }
+        markFirstResult()
     }
 
     private func resolveExecutable() throws -> Executable {
@@ -252,7 +641,9 @@ actor ClaudeAgentProcess {
         if let fallbackModel = options.fallbackModel {
             arguments.append(contentsOf: ["--fallback-model", fallbackModel])
         }
-        if let permissionPromptToolName = options.permissionPromptToolName {
+
+        let permissionPromptToolName = options.canUseTool != nil ? "stdio" : options.permissionPromptToolName
+        if let permissionPromptToolName {
             arguments.append(contentsOf: ["--permission-prompt-tool", permissionPromptToolName])
         }
         if let permissionMode = options.permissionMode {
@@ -269,6 +660,12 @@ actor ClaudeAgentProcess {
         }
         for directory in options.addDirectories {
             arguments.append(contentsOf: ["--add-dir", directory])
+        }
+        if !options.mcpServers.isEmpty {
+            let encodedServers = options.mcpServers.mapValues(\.cliRepresentation)
+            let data = try JSONSerialization.data(withJSONObject: ["mcpServers": encodedServers])
+            let config = String(decoding: data, as: UTF8.self)
+            arguments.append(contentsOf: ["--mcp-config", config])
         }
         if options.includePartialMessages {
             arguments.append("--include-partial-messages")
@@ -344,6 +741,20 @@ actor ClaudeAgentProcess {
         }
 
         return .orderedSame
+    }
+
+    private func writeJSONObject(_ object: [String: Any?]) async throws {
+        let line = try encodeJSONObject(object)
+        await input.write(line + "\n")
+    }
+
+    private func parseJSONObject(_ line: String) throws -> [String: JSONValue] {
+        let data = Data(line.utf8)
+        let object = try JSONSerialization.jsonObject(with: data)
+        guard let dictionary = object as? [String: Any] else {
+            throw ClaudeAgentError.invalidJSONLine(line)
+        }
+        return try dictionary.mapValues(JSONValue.init(any:))
     }
 
     private func encodeJSONObject(_ object: [String: Any?]) throws -> String {
