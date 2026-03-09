@@ -25,7 +25,8 @@ let package = Package(
         ),
         .testTarget(
             name: "ClaudeAgentTests",
-            dependencies: ["ClaudeAgent"]
+            dependencies: ["ClaudeAgent"],
+            exclude: ["Fixtures"]
         ),
     ]
 )

@@ -1,0 +1,174 @@
+import Foundation
+
+enum MessageParser {
+    static func parse(line: String) throws -> Message? {
+        let data = Data(line.utf8)
+        let object = try JSONSerialization.jsonObject(with: data)
+
+        guard let dictionary = object as? [String: Any] else {
+            throw ClaudeAgentError.invalidJSONLine(line)
+        }
+
+        let json = try dictionary.mapValues(JSONValue.init(any:))
+        guard let type = json["type"]?.stringValue else {
+            throw ClaudeAgentError.invalidMessage("missing type field")
+        }
+
+        switch type {
+        case "user":
+            return .user(try parseUserMessage(json))
+        case "assistant":
+            return .assistant(try parseAssistantMessage(json))
+        case "system":
+            return .system(parseSystemMessage(json))
+        case "result":
+            return .result(try parseResultMessage(json))
+        case "stream_event":
+            return .streamEvent(try parseStreamEvent(json))
+        default:
+            return nil
+        }
+    }
+
+    private static func parseUserMessage(_ json: [String: JSONValue]) throws -> UserMessage {
+        guard
+            let message = json["message"]?.objectValue,
+            let contentValue = message["content"]
+        else {
+            throw ClaudeAgentError.invalidMessage("user message missing content")
+        }
+
+        let content: UserContent
+        if let text = contentValue.stringValue {
+            content = .text(text)
+        } else if let blocks = contentValue.arrayValue {
+            content = .blocks(try parseContentBlocks(blocks))
+        } else {
+            throw ClaudeAgentError.invalidMessage("unsupported user content")
+        }
+
+        return UserMessage(
+            content: content,
+            uuid: json["uuid"]?.stringValue,
+            parentToolUseID: json["parent_tool_use_id"]?.stringValue,
+            toolUseResult: json["tool_use_result"]
+        )
+    }
+
+    private static func parseAssistantMessage(_ json: [String: JSONValue]) throws -> AssistantMessage {
+        guard
+            let message = json["message"]?.objectValue,
+            let model = message["model"]?.stringValue,
+            let blocks = message["content"]?.arrayValue
+        else {
+            throw ClaudeAgentError.invalidMessage("assistant message missing content")
+        }
+
+        return AssistantMessage(
+            content: try parseContentBlocks(blocks),
+            model: model,
+            parentToolUseID: json["parent_tool_use_id"]?.stringValue,
+            error: json["error"]?.stringValue.flatMap(AssistantMessageError.init(rawValue:))
+        )
+    }
+
+    private static func parseSystemMessage(_ json: [String: JSONValue]) -> SystemMessage {
+        SystemMessage(
+            subtype: json["subtype"]?.stringValue ?? "unknown",
+            data: json
+        )
+    }
+
+    private static func parseResultMessage(_ json: [String: JSONValue]) throws -> ResultMessage {
+        guard
+            let subtype = json["subtype"]?.stringValue,
+            let durationMS = json["duration_ms"]?.numberValue,
+            let durationAPIMS = json["duration_api_ms"]?.numberValue,
+            let isError = json["is_error"]?.boolValue,
+            let turns = json["num_turns"]?.numberValue,
+            let sessionID = json["session_id"]?.stringValue
+        else {
+            throw ClaudeAgentError.invalidMessage("result message missing required fields")
+        }
+
+        return ResultMessage(
+            subtype: subtype,
+            durationMS: Int(durationMS),
+            durationAPIMS: Int(durationAPIMS),
+            isError: isError,
+            numberOfTurns: Int(turns),
+            sessionID: sessionID,
+            stopReason: json["stop_reason"]?.stringValue,
+            totalCostUSD: json["total_cost_usd"]?.numberValue,
+            usage: json["usage"]?.objectValue,
+            result: json["result"]?.stringValue,
+            structuredOutput: json["structured_output"]
+        )
+    }
+
+    private static func parseStreamEvent(_ json: [String: JSONValue]) throws -> StreamEventMessage {
+        guard
+            let uuid = json["uuid"]?.stringValue,
+            let sessionID = json["session_id"]?.stringValue,
+            let event = json["event"]
+        else {
+            throw ClaudeAgentError.invalidMessage("stream event missing required fields")
+        }
+
+        return StreamEventMessage(
+            uuid: uuid,
+            sessionID: sessionID,
+            event: event,
+            parentToolUseID: json["parent_tool_use_id"]?.stringValue
+        )
+    }
+
+    private static func parseContentBlocks(_ blocks: [JSONValue]) throws -> [ContentBlock] {
+        try blocks.map { block in
+            guard
+                let object = block.objectValue,
+                let type = object["type"]?.stringValue
+            else {
+                throw ClaudeAgentError.invalidMessage("content block missing type")
+            }
+
+            switch type {
+            case "text":
+                guard let text = object["text"]?.stringValue else {
+                    throw ClaudeAgentError.invalidMessage("text block missing text")
+                }
+                return .text(TextBlock(text: text))
+            case "thinking":
+                guard
+                    let thinking = object["thinking"]?.stringValue,
+                    let signature = object["signature"]?.stringValue
+                else {
+                    throw ClaudeAgentError.invalidMessage("thinking block missing fields")
+                }
+                return .thinking(ThinkingBlock(thinking: thinking, signature: signature))
+            case "tool_use":
+                guard
+                    let id = object["id"]?.stringValue,
+                    let name = object["name"]?.stringValue,
+                    let input = object["input"]?.objectValue
+                else {
+                    throw ClaudeAgentError.invalidMessage("tool_use block missing fields")
+                }
+                return .toolUse(ToolUseBlock(id: id, name: name, input: input))
+            case "tool_result":
+                guard let toolUseID = object["tool_use_id"]?.stringValue else {
+                    throw ClaudeAgentError.invalidMessage("tool_result block missing tool_use_id")
+                }
+                return .toolResult(
+                    ToolResultBlock(
+                        toolUseID: toolUseID,
+                        content: object["content"],
+                        isError: object["is_error"]?.boolValue
+                    )
+                )
+            default:
+                throw ClaudeAgentError.invalidMessage("unsupported content block type \(type)")
+            }
+        }
+    }
+}
