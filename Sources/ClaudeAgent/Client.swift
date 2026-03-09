@@ -24,6 +24,25 @@ public actor ClaudeAgentClient {
         stream
     }
 
+    public func receiveResponse() -> AsyncThrowingStream<Message, Error> {
+        AsyncThrowingStream { continuation in
+            Task {
+                do {
+                    for try await message in stream {
+                        continuation.yield(message)
+                        if case .result = message {
+                            continuation.finish()
+                            return
+                        }
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+        }
+    }
+
     public func query(prompt: String, sessionID: String = "default") async throws {
         try await process.send(prompt: prompt, sessionID: sessionID)
     }
@@ -71,5 +90,22 @@ public actor ClaudeAgentClient {
     public func disconnect() async throws {
         try await process.finishInput()
         try await process.waitForExit()
+    }
+
+    public static func listSessions(
+        directory: String? = nil,
+        limit: Int? = nil,
+        includeWorktrees: Bool = true
+    ) -> [SDKSessionInfo] {
+        listSessionsImpl(directory: directory, limit: limit, includeWorktrees: includeWorktrees)
+    }
+
+    public static func getSessionMessages(
+        sessionID: String,
+        directory: String? = nil,
+        limit: Int? = nil,
+        offset: Int = 0
+    ) -> [SessionTranscriptMessage] {
+        getSessionMessagesImpl(sessionID: sessionID, directory: directory, limit: limit, offset: offset)
     }
 }

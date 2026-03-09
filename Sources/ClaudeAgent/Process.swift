@@ -5,6 +5,11 @@ import System
 #else
 import SystemPackage
 #endif
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 actor MessageRelay {
     private var continuation: AsyncThrowingStream<Message, Error>.Continuation?
@@ -98,7 +103,7 @@ actor ClaudeAgentProcess {
     init(options: ClaudeAgentOptions, relay: MessageRelay) {
         self.options = options
         self.relay = relay
-        self.stderr = StderrBuffer(handler: options.stderrHandler)
+        self.stderr = StderrBuffer(handler: options.stderrHandler ?? options.stderr)
     }
 
     func start() async throws {
@@ -115,6 +120,7 @@ actor ClaudeAgentProcess {
         let executable = try resolveExecutable()
         let environment = buildEnvironment()
         let workingDirectory = options.cwd.map { FilePath($0) }
+        let platformOptions = try buildPlatformOptions()
         let inputStream = self.input.stream
         let stderrBuffer = self.stderr
 
@@ -124,6 +130,7 @@ actor ClaudeAgentProcess {
                 arguments: Arguments(arguments),
                 environment: environment,
                 workingDirectory: workingDirectory,
+                platformOptions: platformOptions,
                 preferredBufferSize: 1
             ) { _, standardInput, standardOutput, standardError in
                 try await withThrowingTaskGroup(of: Void.self) { group in
@@ -278,7 +285,7 @@ actor ClaudeAgentProcess {
         let request: [String: Any?] = [
             "subtype": "initialize",
             "hooks": hooksConfig.isEmpty ? nil : hooksConfig,
-            "agents": options.agents.isEmpty ? nil : try? encodeAgents(),
+            "agents": options.agents.isEmpty ? nil : try encodeAgents(),
         ]
         let response = try await sendControlRequest(request)
         initializationResult = ServerInfo(
@@ -484,7 +491,11 @@ actor ClaudeAgentProcess {
                     "inputSchema": tool.inputSchema.mapValues(\.foundationValue),
                 ]
                 if let annotations = tool.annotations {
-                    result["annotations"] = annotations.mapValues(\.foundationValue)
+                    let data = try? JSONEncoder().encode(annotations)
+                    if let data,
+                       let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                        result["annotations"] = object
+                    }
                 }
                 return result
             }
@@ -618,13 +629,24 @@ actor ClaudeAgentProcess {
         var arguments = ["--output-format", "stream-json", "--verbose", "--input-format", "stream-json"]
 
         if let systemPrompt = options.systemPrompt {
-            arguments.append(contentsOf: ["--system-prompt", systemPrompt])
+            switch systemPrompt {
+            case .text(let text):
+                arguments.append(contentsOf: ["--system-prompt", text])
+            case .preset(let preset):
+                if let append = preset.append {
+                    arguments.append(contentsOf: ["--append-system-prompt", append])
+                }
+            }
         } else {
             arguments.append(contentsOf: ["--system-prompt", ""])
         }
-
-        if let appendSystemPrompt = options.appendSystemPrompt {
-            arguments.append(contentsOf: ["--append-system-prompt", appendSystemPrompt])
+        if let tools = options.tools {
+            switch tools {
+            case .list(let toolNames):
+                arguments.append(contentsOf: ["--tools", toolNames.joined(separator: ",")])
+            case .preset:
+                arguments.append(contentsOf: ["--tools", "default"])
+            }
         }
         if !options.allowedTools.isEmpty {
             arguments.append(contentsOf: ["--allowedTools", options.allowedTools.joined(separator: ",")])
@@ -644,6 +666,9 @@ actor ClaudeAgentProcess {
         if let fallbackModel = options.fallbackModel {
             arguments.append(contentsOf: ["--fallback-model", fallbackModel])
         }
+        if !options.betas.isEmpty {
+            arguments.append(contentsOf: ["--betas", options.betas.map(\.rawValue).joined(separator: ",")])
+        }
 
         let permissionPromptToolName = options.canUseTool != nil ? "stdio" : options.permissionPromptToolName
         if let permissionPromptToolName {
@@ -658,8 +683,8 @@ actor ClaudeAgentProcess {
         if let resume = options.resume {
             arguments.append(contentsOf: ["--resume", resume])
         }
-        if let settings = options.settings {
-            arguments.append(contentsOf: ["--settings", settings])
+        if let settingsValue = try buildSettingsValue() {
+            arguments.append(contentsOf: ["--settings", settingsValue])
         }
         for directory in options.addDirectories {
             arguments.append(contentsOf: ["--add-dir", directory])
@@ -677,6 +702,25 @@ actor ClaudeAgentProcess {
         }
         if options.includePartialMessages {
             arguments.append("--include-partial-messages")
+        }
+        if options.forkSession {
+            arguments.append("--fork-session")
+        }
+        for plugin in options.plugins {
+            arguments.append(contentsOf: ["--plugin-dir", plugin.path])
+        }
+        if let resolvedMaxThinkingTokens = resolvedMaxThinkingTokens() {
+            arguments.append(contentsOf: ["--max-thinking-tokens", String(resolvedMaxThinkingTokens)])
+        }
+        if let effort = options.effort {
+            arguments.append(contentsOf: ["--effort", effort.rawValue])
+        }
+        if let outputFormat = options.outputFormat {
+            switch outputFormat {
+            case .jsonSchema(let schema):
+                let data = try JSONSerialization.data(withJSONObject: schema.mapValues(\.foundationValue))
+                arguments.append(contentsOf: ["--json-schema", String(decoding: data, as: UTF8.self)])
+            }
         }
 
         for key in options.extraArguments.keys.sorted() {
@@ -697,6 +741,15 @@ actor ClaudeAgentProcess {
         var updates: [Environment.Key: String?] = [
             "CLAUDE_CODE_ENTRYPOINT": "sdk-swift",
         ]
+        if options.includePartialMessages {
+            updates["CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING"] = "1"
+        }
+        if options.enableFileCheckpointing {
+            updates["CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING"] = "true"
+        }
+        if let cwd = options.cwd {
+            updates["PWD"] = cwd
+        }
         for (key, value) in options.env {
             updates[Environment.Key(rawValue: key)!] = value
         }
@@ -779,6 +832,38 @@ actor ClaudeAgentProcess {
         return try JSONDecoder().decode(MCPStatusResponse.self, from: data)
     }
 
+    private func buildSettingsValue() throws -> String? {
+        let hasSettings = options.settings != nil
+        let hasSandbox = options.sandbox != nil
+        if !hasSettings && !hasSandbox {
+            return nil
+        }
+        if hasSettings && !hasSandbox {
+            return options.settings
+        }
+
+        var object: [String: Any] = [:]
+        if let settings = options.settings {
+            if settings.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{") {
+                if let data = settings.data(using: .utf8),
+                   let parsed = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    object = parsed
+                }
+            } else if FileManager.default.fileExists(atPath: settings),
+                      let data = FileManager.default.contents(atPath: settings),
+                      let parsed = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                object = parsed
+            } else {
+                return settings
+            }
+        }
+        if let sandbox = options.sandbox {
+            object["sandbox"] = sandbox.jsonObject
+        }
+        let data = try JSONSerialization.data(withJSONObject: object)
+        return String(decoding: data, as: UTF8.self)
+    }
+
     private func encodeAgents() throws -> [String: Any] {
         let data = try JSONEncoder().encode(options.agents)
         let object = try JSONSerialization.jsonObject(with: data)
@@ -787,4 +872,45 @@ actor ClaudeAgentProcess {
         }
         return dictionary
     }
+
+    private func resolvedMaxThinkingTokens() -> Int? {
+        if let thinking = options.thinking {
+            return thinking.maxThinkingTokens
+        }
+        return options.maxThinkingTokens
+    }
+
+    private func buildPlatformOptions() throws -> PlatformOptions {
+        var platformOptions = PlatformOptions()
+        guard let user = options.user, !user.isEmpty else {
+            return platformOptions
+        }
+
+        #if canImport(Darwin) || canImport(Glibc)
+        if let numericUserID = UInt32(user) {
+            platformOptions.userID = uid_t(numericUserID)
+            return platformOptions
+        }
+
+        let resolvedUserID = try resolveUserID(username: user)
+        platformOptions.userID = resolvedUserID
+        return platformOptions
+        #else
+        return platformOptions
+        #endif
+    }
+
+    #if canImport(Darwin) || canImport(Glibc)
+    private func resolveUserID(username: String) throws -> uid_t {
+        guard let cString = username.cString(using: .utf8) else {
+            throw ClaudeAgentError.invalidMessage("Invalid username")
+        }
+        guard let pwd = cString.withUnsafeBufferPointer({ buffer in
+            getpwnam(buffer.baseAddress)
+        }) else {
+            throw ClaudeAgentError.invalidMessage("Unknown user: \(username)")
+        }
+        return pwd.pointee.pw_uid
+    }
+    #endif
 }

@@ -18,6 +18,10 @@ public enum SettingSource: String, Sendable, Codable, Equatable {
     case local
 }
 
+public enum SdkBeta: String, Sendable, Codable, Equatable {
+    case context1M20250807 = "context-1m-2025-08-07"
+}
+
 public enum AgentModel: String, Sendable, Codable, Equatable {
     case sonnet
     case opus
@@ -37,6 +41,38 @@ public struct AgentDefinition: Sendable, Codable, Equatable {
         self.tools = tools
         self.model = model
     }
+}
+
+public struct SystemPromptPreset: Sendable, Codable, Equatable {
+    public let type: String
+    public let preset: String
+    public let append: String?
+
+    public init(append: String? = nil) {
+        self.type = "preset"
+        self.preset = "claude_code"
+        self.append = append
+    }
+}
+
+public enum SystemPromptConfiguration: Sendable, Equatable {
+    case text(String)
+    case preset(SystemPromptPreset)
+}
+
+public struct ToolsPreset: Sendable, Codable, Equatable {
+    public let type: String
+    public let preset: String
+
+    public init() {
+        self.type = "preset"
+        self.preset = "claude_code"
+    }
+}
+
+public enum ToolsConfiguration: Sendable, Equatable {
+    case list([String])
+    case preset(ToolsPreset)
 }
 
 public enum HookEvent: String, Sendable, Codable, Equatable, CaseIterable {
@@ -129,9 +165,7 @@ public struct PermissionUpdate: Sendable, Codable, Equatable {
     }
 
     public var jsonValue: JSONValue {
-        var result: [String: JSONValue] = [
-            "type": .string(type.rawValue),
-        ]
+        var result: [String: JSONValue] = ["type": .string(type.rawValue)]
         if let rules {
             result["rules"] = .array(rules.map {
                 .object([
@@ -262,13 +296,13 @@ public struct SDKMCPTool: Sendable {
     public let description: String
     public let inputSchema: [String: JSONValue]
     public let handler: SDKMCPToolHandler
-    public let annotations: [String: JSONValue]?
+    public let annotations: SDKMCPToolAnnotations?
 
     public init(
         name: String,
         description: String,
         inputSchema: [String: JSONValue],
-        annotations: [String: JSONValue]? = nil,
+        annotations: SDKMCPToolAnnotations? = nil,
         handler: @escaping SDKMCPToolHandler
     ) {
         self.name = name
@@ -299,10 +333,38 @@ public func createSDKMCPServer(
     SDKMCPServer(name: name, version: version, tools: tools)
 }
 
+public struct SDKMCPToolAnnotations: Sendable, Codable, Equatable {
+    public let title: String?
+    public let readOnlyHint: Bool?
+    public let destructiveHint: Bool?
+    public let idempotentHint: Bool?
+    public let openWorldHint: Bool?
+
+    public init(
+        title: String? = nil,
+        readOnlyHint: Bool? = nil,
+        destructiveHint: Bool? = nil,
+        idempotentHint: Bool? = nil,
+        openWorldHint: Bool? = nil
+    ) {
+        self.title = title
+        self.readOnlyHint = readOnlyHint
+        self.destructiveHint = destructiveHint
+        self.idempotentHint = idempotentHint
+        self.openWorldHint = openWorldHint
+    }
+}
+
 public struct MCPToolAnnotations: Sendable, Codable, Equatable {
     public let readOnly: Bool?
     public let destructive: Bool?
     public let openWorld: Bool?
+
+    public init(readOnly: Bool? = nil, destructive: Bool? = nil, openWorld: Bool? = nil) {
+        self.readOnly = readOnly
+        self.destructive = destructive
+        self.openWorld = openWorld
+    }
 }
 
 public struct MCPToolInfo: Sendable, Codable, Equatable {
@@ -329,7 +391,7 @@ public struct MCPServerStatus: Sendable, Codable, Equatable {
     public let status: MCPServerConnectionStatus
     public let serverInfo: MCPServerInfo?
     public let error: String?
-    public let config: JSONValue?
+    public let config: MCPServerStatusConfiguration?
     public let scope: String?
     public let tools: [MCPToolInfo]?
 }
@@ -341,6 +403,209 @@ public struct MCPStatusResponse: Sendable, Codable, Equatable {
 public struct ServerInfo: Sendable, Codable, Equatable {
     public let commands: [JSONValue]
     public let outputStyle: String?
+}
+
+public enum SandboxNetworkConfig: Sendable, Codable, Equatable {
+    case values(
+        allowUnixSockets: [String]? = nil,
+        allowAllUnixSockets: Bool? = nil,
+        allowLocalBinding: Bool? = nil,
+        httpProxyPort: Int? = nil,
+        socksProxyPort: Int? = nil
+    )
+
+    public var jsonObject: [String: Any] {
+        switch self {
+        case .values(let allowUnixSockets, let allowAllUnixSockets, let allowLocalBinding, let httpProxyPort, let socksProxyPort):
+            var result: [String: Any] = [:]
+            if let allowUnixSockets { result["allowUnixSockets"] = allowUnixSockets }
+            if let allowAllUnixSockets { result["allowAllUnixSockets"] = allowAllUnixSockets }
+            if let allowLocalBinding { result["allowLocalBinding"] = allowLocalBinding }
+            if let httpProxyPort { result["httpProxyPort"] = httpProxyPort }
+            if let socksProxyPort { result["socksProxyPort"] = socksProxyPort }
+            return result
+        }
+    }
+}
+
+public struct SandboxIgnoreViolations: Sendable, Codable, Equatable {
+    public let file: [String]?
+    public let network: [String]?
+
+    public init(file: [String]? = nil, network: [String]? = nil) {
+        self.file = file
+        self.network = network
+    }
+
+    var jsonObject: [String: Any] {
+        var result: [String: Any] = [:]
+        if let file { result["file"] = file }
+        if let network { result["network"] = network }
+        return result
+    }
+}
+
+public struct SandboxSettings: Sendable, Codable, Equatable {
+    public let enabled: Bool?
+    public let autoAllowBashIfSandboxed: Bool?
+    public let excludedCommands: [String]?
+    public let allowUnsandboxedCommands: Bool?
+    public let network: SandboxNetworkConfig?
+    public let ignoreViolations: SandboxIgnoreViolations?
+    public let enableWeakerNestedSandbox: Bool?
+
+    public init(
+        enabled: Bool? = nil,
+        autoAllowBashIfSandboxed: Bool? = nil,
+        excludedCommands: [String]? = nil,
+        allowUnsandboxedCommands: Bool? = nil,
+        network: SandboxNetworkConfig? = nil,
+        ignoreViolations: SandboxIgnoreViolations? = nil,
+        enableWeakerNestedSandbox: Bool? = nil
+    ) {
+        self.enabled = enabled
+        self.autoAllowBashIfSandboxed = autoAllowBashIfSandboxed
+        self.excludedCommands = excludedCommands
+        self.allowUnsandboxedCommands = allowUnsandboxedCommands
+        self.network = network
+        self.ignoreViolations = ignoreViolations
+        self.enableWeakerNestedSandbox = enableWeakerNestedSandbox
+    }
+
+    var jsonObject: [String: Any] {
+        var result: [String: Any] = [:]
+        if let enabled { result["enabled"] = enabled }
+        if let autoAllowBashIfSandboxed { result["autoAllowBashIfSandboxed"] = autoAllowBashIfSandboxed }
+        if let excludedCommands { result["excludedCommands"] = excludedCommands }
+        if let allowUnsandboxedCommands { result["allowUnsandboxedCommands"] = allowUnsandboxedCommands }
+        if let network { result["network"] = network.jsonObject }
+        if let ignoreViolations { result["ignoreViolations"] = ignoreViolations.jsonObject }
+        if let enableWeakerNestedSandbox { result["enableWeakerNestedSandbox"] = enableWeakerNestedSandbox }
+        return result
+    }
+}
+
+public struct SdkPluginConfig: Sendable, Codable, Equatable {
+    public let type: String
+    public let path: String
+
+    public init(path: String) {
+        self.type = "local"
+        self.path = path
+    }
+}
+
+public enum ThinkingConfig: Sendable, Equatable {
+    case adaptive
+    case enabled(budgetTokens: Int)
+    case disabled
+
+    var maxThinkingTokens: Int {
+        switch self {
+        case .adaptive:
+            return 32_000
+        case .enabled(let budgetTokens):
+            return budgetTokens
+        case .disabled:
+            return 0
+        }
+    }
+}
+
+public enum EffortLevel: String, Sendable, Codable, Equatable {
+    case low
+    case medium
+    case high
+    case max
+}
+
+public enum OutputFormat: Sendable, Equatable {
+    case jsonSchema([String: JSONValue])
+}
+
+public enum MCPServerStatusConfiguration: Sendable, Equatable, Codable {
+    case stdio(command: String, args: [String], env: [String: String])
+    case sse(url: String, headers: [String: String])
+    case http(url: String, headers: [String: String])
+    case sdk(name: String)
+    case claudeAIProxy(url: String, id: String)
+
+    private enum CodingKeys: String, CodingKey {
+        case type
+        case command
+        case args
+        case env
+        case url
+        case headers
+        case name
+        case id
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let type = try container.decode(String.self, forKey: .type)
+        switch type {
+        case "stdio":
+            self = .stdio(
+                command: try container.decode(String.self, forKey: .command),
+                args: try container.decodeIfPresent([String].self, forKey: .args) ?? [],
+                env: try container.decodeIfPresent([String: String].self, forKey: .env) ?? [:]
+            )
+        case "sse":
+            self = .sse(
+                url: try container.decode(String.self, forKey: .url),
+                headers: try container.decodeIfPresent([String: String].self, forKey: .headers) ?? [:]
+            )
+        case "http":
+            self = .http(
+                url: try container.decode(String.self, forKey: .url),
+                headers: try container.decodeIfPresent([String: String].self, forKey: .headers) ?? [:]
+            )
+        case "sdk":
+            self = .sdk(name: try container.decode(String.self, forKey: .name))
+        case "claudeai-proxy":
+            self = .claudeAIProxy(
+                url: try container.decode(String.self, forKey: .url),
+                id: try container.decode(String.self, forKey: .id)
+            )
+        default:
+            throw DecodingError.dataCorruptedError(forKey: .type, in: container, debugDescription: "Unsupported MCP server status config type: \(type)")
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .stdio(let command, let args, let env):
+            try container.encode("stdio", forKey: .type)
+            try container.encode(command, forKey: .command)
+            if !args.isEmpty {
+                try container.encode(args, forKey: .args)
+            }
+            if !env.isEmpty {
+                try container.encode(env, forKey: .env)
+            }
+        case .sse(let url, let headers):
+            try container.encode("sse", forKey: .type)
+            try container.encode(url, forKey: .url)
+            if !headers.isEmpty {
+                try container.encode(headers, forKey: .headers)
+            }
+        case .http(let url, let headers):
+            try container.encode("http", forKey: .type)
+            try container.encode(url, forKey: .url)
+            if !headers.isEmpty {
+                try container.encode(headers, forKey: .headers)
+            }
+        case .sdk(let name):
+            try container.encode("sdk", forKey: .type)
+            try container.encode(name, forKey: .name)
+        case .claudeAIProxy(let url, let id):
+            try container.encode("claudeai-proxy", forKey: .type)
+            try container.encode(url, forKey: .url)
+            try container.encode(id, forKey: .id)
+        }
+    }
 }
 
 public enum MCPServerConfiguration: Sendable, Equatable {
@@ -358,30 +623,16 @@ public enum MCPServerConfiguration: Sendable, Equatable {
             ]
         case .stdio(let command, let args, let env):
             var result: [String: Any] = ["command": command]
-            if !args.isEmpty {
-                result["args"] = args
-            }
-            if !env.isEmpty {
-                result["env"] = env
-            }
+            if !args.isEmpty { result["args"] = args }
+            if !env.isEmpty { result["env"] = env }
             return result
         case .sse(let url, let headers):
-            var result: [String: Any] = [
-                "type": "sse",
-                "url": url,
-            ]
-            if !headers.isEmpty {
-                result["headers"] = headers
-            }
+            var result: [String: Any] = ["type": "sse", "url": url]
+            if !headers.isEmpty { result["headers"] = headers }
             return result
         case .http(let url, let headers):
-            var result: [String: Any] = [
-                "type": "http",
-                "url": url,
-            ]
-            if !headers.isEmpty {
-                result["headers"] = headers
-            }
+            var result: [String: Any] = ["type": "http", "url": url]
+            if !headers.isEmpty { result["headers"] = headers }
             return result
         }
     }
@@ -411,113 +662,160 @@ public enum MCPServerConfiguration: Sendable, Equatable {
 }
 
 public struct ClaudeAgentOptions: Sendable, Equatable {
+    public var tools: ToolsConfiguration?
     public var cliPath: String?
     public var cwd: String?
-    public var systemPrompt: String?
-    public var appendSystemPrompt: String?
+    public var systemPrompt: SystemPromptConfiguration?
     public var allowedTools: [String]
     public var disallowedTools: [String]
     public var maxTurns: Int?
     public var maxBudgetUSD: Double?
     public var model: String?
     public var fallbackModel: String?
+    public var betas: [SdkBeta]
     public var permissionPromptToolName: String?
     public var permissionMode: PermissionMode?
     public var continueConversation: Bool
     public var resume: String?
     public var settings: String?
     public var addDirectories: [String]
-    public var includePartialMessages: Bool
-    public var extraArguments: [String: ExtraArgumentValue]
     public var env: [String: String]
-    public var skipVersionCheck: Bool
+    public var extraArguments: [String: ExtraArgumentValue]
+    public var maxBufferSize: Int?
     public var stderrHandler: (@Sendable (String) -> Void)?
+    public var stderr: (@Sendable (String) -> Void)?
     public var canUseTool: CanUseToolHandler?
     public var hooks: [HookEvent: [HookMatcher]]
-    public var mcpServers: [String: MCPServerConfiguration]
+    public var includePartialMessages: Bool
+    public var forkSession: Bool
     public var agents: [String: AgentDefinition]
     public var settingSources: [SettingSource]?
+    public var sandbox: SandboxSettings?
+    public var plugins: [SdkPluginConfig]
+    public var thinking: ThinkingConfig?
+    public var maxThinkingTokens: Int?
+    public var effort: EffortLevel?
+    public var outputFormat: OutputFormat?
+    public var mcpServers: [String: MCPServerConfiguration]
+    public var user: String?
+    public var enableFileCheckpointing: Bool
+    public var skipVersionCheck: Bool
 
     public init(
+        tools: ToolsConfiguration? = nil,
         cliPath: String? = nil,
         cwd: String? = nil,
-        systemPrompt: String? = nil,
-        appendSystemPrompt: String? = nil,
+        systemPrompt: SystemPromptConfiguration? = nil,
         allowedTools: [String] = [],
         disallowedTools: [String] = [],
         maxTurns: Int? = nil,
         maxBudgetUSD: Double? = nil,
         model: String? = nil,
         fallbackModel: String? = nil,
+        betas: [SdkBeta] = [],
         permissionPromptToolName: String? = nil,
         permissionMode: PermissionMode? = nil,
         continueConversation: Bool = false,
         resume: String? = nil,
         settings: String? = nil,
         addDirectories: [String] = [],
-        includePartialMessages: Bool = false,
-        extraArguments: [String: ExtraArgumentValue] = [:],
         env: [String: String] = [:],
-        skipVersionCheck: Bool = false,
+        extraArguments: [String: ExtraArgumentValue] = [:],
+        maxBufferSize: Int? = nil,
         stderrHandler: (@Sendable (String) -> Void)? = nil,
+        stderr: (@Sendable (String) -> Void)? = nil,
         canUseTool: CanUseToolHandler? = nil,
         hooks: [HookEvent: [HookMatcher]] = [:],
-        mcpServers: [String: MCPServerConfiguration] = [:],
+        includePartialMessages: Bool = false,
+        forkSession: Bool = false,
         agents: [String: AgentDefinition] = [:],
-        settingSources: [SettingSource]? = nil
+        settingSources: [SettingSource]? = nil,
+        sandbox: SandboxSettings? = nil,
+        plugins: [SdkPluginConfig] = [],
+        thinking: ThinkingConfig? = nil,
+        maxThinkingTokens: Int? = nil,
+        effort: EffortLevel? = nil,
+        outputFormat: OutputFormat? = nil,
+        mcpServers: [String: MCPServerConfiguration] = [:],
+        user: String? = nil,
+        enableFileCheckpointing: Bool = false,
+        skipVersionCheck: Bool = false
     ) {
+        self.tools = tools
         self.cliPath = cliPath
         self.cwd = cwd
         self.systemPrompt = systemPrompt
-        self.appendSystemPrompt = appendSystemPrompt
         self.allowedTools = allowedTools
         self.disallowedTools = disallowedTools
         self.maxTurns = maxTurns
         self.maxBudgetUSD = maxBudgetUSD
         self.model = model
         self.fallbackModel = fallbackModel
+        self.betas = betas
         self.permissionPromptToolName = permissionPromptToolName
         self.permissionMode = permissionMode
         self.continueConversation = continueConversation
         self.resume = resume
         self.settings = settings
         self.addDirectories = addDirectories
-        self.includePartialMessages = includePartialMessages
-        self.extraArguments = extraArguments
         self.env = env
-        self.skipVersionCheck = skipVersionCheck
+        self.extraArguments = extraArguments
+        self.maxBufferSize = maxBufferSize
         self.stderrHandler = stderrHandler
+        self.stderr = stderr
         self.canUseTool = canUseTool
         self.hooks = hooks
-        self.mcpServers = mcpServers
+        self.includePartialMessages = includePartialMessages
+        self.forkSession = forkSession
         self.agents = agents
         self.settingSources = settingSources
+        self.sandbox = sandbox
+        self.plugins = plugins
+        self.thinking = thinking
+        self.maxThinkingTokens = maxThinkingTokens
+        self.effort = effort
+        self.outputFormat = outputFormat
+        self.mcpServers = mcpServers
+        self.user = user
+        self.enableFileCheckpointing = enableFileCheckpointing
+        self.skipVersionCheck = skipVersionCheck
     }
 
     public static func == (lhs: ClaudeAgentOptions, rhs: ClaudeAgentOptions) -> Bool {
-        lhs.cliPath == rhs.cliPath &&
+        lhs.tools == rhs.tools &&
+            lhs.cliPath == rhs.cliPath &&
             lhs.cwd == rhs.cwd &&
             lhs.systemPrompt == rhs.systemPrompt &&
-            lhs.appendSystemPrompt == rhs.appendSystemPrompt &&
             lhs.allowedTools == rhs.allowedTools &&
             lhs.disallowedTools == rhs.disallowedTools &&
             lhs.maxTurns == rhs.maxTurns &&
             lhs.maxBudgetUSD == rhs.maxBudgetUSD &&
             lhs.model == rhs.model &&
             lhs.fallbackModel == rhs.fallbackModel &&
+            lhs.betas == rhs.betas &&
             lhs.permissionPromptToolName == rhs.permissionPromptToolName &&
             lhs.permissionMode == rhs.permissionMode &&
             lhs.continueConversation == rhs.continueConversation &&
             lhs.resume == rhs.resume &&
             lhs.settings == rhs.settings &&
             lhs.addDirectories == rhs.addDirectories &&
-            lhs.includePartialMessages == rhs.includePartialMessages &&
-            lhs.extraArguments == rhs.extraArguments &&
             lhs.env == rhs.env &&
-            lhs.skipVersionCheck == rhs.skipVersionCheck &&
-            lhs.mcpServers == rhs.mcpServers &&
+            lhs.extraArguments == rhs.extraArguments &&
+            lhs.maxBufferSize == rhs.maxBufferSize &&
+            lhs.includePartialMessages == rhs.includePartialMessages &&
+            lhs.forkSession == rhs.forkSession &&
             lhs.agents == rhs.agents &&
-            lhs.settingSources == rhs.settingSources
+            lhs.settingSources == rhs.settingSources &&
+            lhs.sandbox == rhs.sandbox &&
+            lhs.plugins == rhs.plugins &&
+            lhs.thinking == rhs.thinking &&
+            lhs.maxThinkingTokens == rhs.maxThinkingTokens &&
+            lhs.effort == rhs.effort &&
+            lhs.outputFormat == rhs.outputFormat &&
+            lhs.mcpServers == rhs.mcpServers &&
+            lhs.user == rhs.user &&
+            lhs.enableFileCheckpointing == rhs.enableFileCheckpointing &&
+            lhs.skipVersionCheck == rhs.skipVersionCheck
     }
 }
 
@@ -531,7 +829,6 @@ public enum JSONValue: Sendable, Equatable, Codable {
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.singleValueContainer()
-
         if container.decodeNil() {
             self = .null
         } else if let value = try? container.decode(Bool.self) {
@@ -551,7 +848,6 @@ public enum JSONValue: Sendable, Equatable, Codable {
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.singleValueContainer()
-
         switch self {
         case .string(let value):
             try container.encode(value)

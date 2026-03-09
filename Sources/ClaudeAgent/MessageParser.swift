@@ -10,6 +10,10 @@ enum MessageParser {
         }
 
         let json = try dictionary.mapValues(JSONValue.init(any:))
+        return try parse(json: json)
+    }
+
+    static func parse(json: [String: JSONValue]) throws -> Message? {
         guard let type = json["type"]?.stringValue else {
             throw ClaudeAgentError.invalidMessage("missing type field")
         }
@@ -20,7 +24,7 @@ enum MessageParser {
         case "assistant":
             return .assistant(try parseAssistantMessage(json))
         case "system":
-            return .system(parseSystemMessage(json))
+            return try parseSystemMessage(json)
         case "result":
             return .result(try parseResultMessage(json))
         case "stream_event":
@@ -72,10 +76,98 @@ enum MessageParser {
         )
     }
 
-    private static func parseSystemMessage(_ json: [String: JSONValue]) -> SystemMessage {
-        SystemMessage(
+    private static func parseSystemMessage(_ json: [String: JSONValue]) throws -> Message {
+        let system = SystemMessage(
             subtype: json["subtype"]?.stringValue ?? "unknown",
             data: json
+        )
+
+        switch system.subtype {
+        case "task_started":
+            guard
+                let taskID = json["task_id"]?.stringValue,
+                let description = json["description"]?.stringValue,
+                let uuid = json["uuid"]?.stringValue,
+                let sessionID = json["session_id"]?.stringValue
+            else {
+                throw ClaudeAgentError.invalidMessage("task_started missing required fields")
+            }
+            return .taskStarted(
+                TaskStartedMessage(
+                    taskID: taskID,
+                    description: description,
+                    uuid: uuid,
+                    sessionID: sessionID,
+                    toolUseID: json["tool_use_id"]?.stringValue,
+                    taskType: json["task_type"]?.stringValue,
+                    raw: system
+                )
+            )
+        case "task_progress":
+            guard
+                let taskID = json["task_id"]?.stringValue,
+                let description = json["description"]?.stringValue,
+                let usage = try parseTaskUsage(json["usage"]),
+                let uuid = json["uuid"]?.stringValue,
+                let sessionID = json["session_id"]?.stringValue
+            else {
+                throw ClaudeAgentError.invalidMessage("task_progress missing required fields")
+            }
+            return .taskProgress(
+                TaskProgressMessage(
+                    taskID: taskID,
+                    description: description,
+                    usage: usage,
+                    uuid: uuid,
+                    sessionID: sessionID,
+                    toolUseID: json["tool_use_id"]?.stringValue,
+                    lastToolName: json["last_tool_name"]?.stringValue,
+                    raw: system
+                )
+            )
+        case "task_notification":
+            guard
+                let taskID = json["task_id"]?.stringValue,
+                let statusString = json["status"]?.stringValue,
+                let status = TaskNotificationStatus(rawValue: statusString),
+                let outputFile = json["output_file"]?.stringValue,
+                let summary = json["summary"]?.stringValue,
+                let uuid = json["uuid"]?.stringValue,
+                let sessionID = json["session_id"]?.stringValue
+            else {
+                throw ClaudeAgentError.invalidMessage("task_notification missing required fields")
+            }
+            return .taskNotification(
+                TaskNotificationMessage(
+                    taskID: taskID,
+                    status: status,
+                    outputFile: outputFile,
+                    summary: summary,
+                    uuid: uuid,
+                    sessionID: sessionID,
+                    toolUseID: json["tool_use_id"]?.stringValue,
+                    usage: try parseTaskUsage(json["usage"]),
+                    raw: system
+                )
+            )
+        default:
+            return .system(system)
+        }
+    }
+
+    private static func parseTaskUsage(_ value: JSONValue?) throws -> TaskUsage? {
+        guard let object = value?.objectValue else { return nil }
+        guard
+            let totalTokens = object["total_tokens"]?.numberValue,
+            let toolUses = object["tool_uses"]?.numberValue,
+            let durationMS = object["duration_ms"]?.numberValue
+        else {
+            throw ClaudeAgentError.invalidMessage("task usage missing required fields")
+        }
+        return TaskUsage(
+            totalTokens: Int(totalTokens),
+            toolUses: Int(toolUses),
+            durationMS: Int(durationMS)
         )
     }
 

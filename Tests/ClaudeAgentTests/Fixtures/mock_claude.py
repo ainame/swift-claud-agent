@@ -37,6 +37,19 @@ def main():
         sys.stdout.flush()
         return 0
 
+    log(json.dumps({"argv": sys.argv[1:]}))
+    log(
+        json.dumps(
+            {
+                "env": {
+                    key: os.environ[key]
+                    for key in sorted(os.environ)
+                    if key.startswith("CLAUDE_") or key.startswith("MOCK_") or key == "PWD"
+                }
+            }
+        )
+    )
+
     turns = 0
     session_id = "mock-session"
     hook_callback_id = None
@@ -147,6 +160,60 @@ def main():
             waiting_request_id = action["request_id"]
             emit(action)
             return
+        if active_prompt is not None and not sent_assistant and os.environ.get("MOCK_TASK_EVENTS") == "1":
+            emit(
+                {
+                    "type": "system",
+                    "subtype": "task_started",
+                    "task_id": "task-1",
+                    "description": "Running mock task",
+                    "uuid": "task-start-1",
+                    "session_id": session_id,
+                    "task_type": "mock",
+                }
+            )
+            emit(
+                {
+                    "type": "system",
+                    "subtype": "task_progress",
+                    "task_id": "task-1",
+                    "description": "Still running mock task",
+                    "uuid": "task-progress-1",
+                    "session_id": session_id,
+                    "last_tool_name": "Bash",
+                    "usage": {
+                        "total_tokens": 12,
+                        "tool_uses": 1,
+                        "duration_ms": 5,
+                    },
+                }
+            )
+            emit(
+                {
+                    "type": "system",
+                    "subtype": "task_notification",
+                    "task_id": "task-1",
+                    "status": "completed",
+                    "output_file": "/tmp/mock-output.txt",
+                    "summary": "Mock task complete",
+                    "uuid": "task-notification-1",
+                    "session_id": session_id,
+                    "usage": {
+                        "total_tokens": 18,
+                        "tool_uses": 2,
+                        "duration_ms": 7,
+                    },
+                }
+            )
+        if active_prompt is not None and not sent_assistant and os.environ.get("MOCK_STREAM_EVENT") == "1":
+            emit(
+                {
+                    "type": "stream_event",
+                    "uuid": "stream-1",
+                    "session_id": session_id,
+                    "event": {"type": "content_block_delta", "delta": {"text": "par"}},
+                }
+            )
         if active_prompt is not None and not sent_assistant:
             emit(
                 {
@@ -195,6 +262,21 @@ def main():
                                 {
                                     "name": mcp_server_name or "mock-server",
                                     "status": "connected",
+                                    "serverInfo": {"name": "mock-server", "version": "1.0.0"},
+                                    "config": {
+                                        "type": "sdk",
+                                        "name": mcp_server_name or "mock-server",
+                                    },
+                                    "tools": [
+                                        {
+                                            "name": "echo_tool",
+                                            "description": "Echo text",
+                                            "annotations": {
+                                                "readOnly": True,
+                                                "openWorld": False,
+                                            },
+                                        }
+                                    ],
                                 }
                             ]
                         },
