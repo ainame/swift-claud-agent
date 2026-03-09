@@ -31,6 +31,7 @@ These instructions apply to the entire repository.
 - Do not replace the subprocess transport architecture unless a missing upstream feature requires it.
 - Preserve attribution and licensing files.
 - Use [UPSTREAM.md](/Users/ainame/ghq/github.com/ainame/swift-claude-agent/UPSTREAM.md) as the maintainer-facing source for current upstream baseline details and sync procedure.
+- Use `vendor/claude-agent-sdk-python` as the canonical local upstream checkout when it exists.
 - When parity work advances the upstream Python baseline, update `UPSTREAM.md`, `NOTICE`, `README.md`, and `CHANGELOG.md` together.
 
 ## Verification

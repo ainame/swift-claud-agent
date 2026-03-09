@@ -6,6 +6,21 @@ This package talks to the local `claude` CLI over the SDK `stream-json` protocol
 
 Current upstream parity baseline: Claude Agent SDK for Python `v0.1.48` at commit `d6f035259f2d7ac0ec284fc1aa1211ac2cd7ca8b`. See [UPSTREAM.md](UPSTREAM.md) for maintenance details and [NOTICE](NOTICE) for attribution.
 
+## Repository Setup
+
+Clone with submodules so the vendored upstream Python SDK checkout is available locally:
+
+```bash
+git clone --recurse-submodules https://github.com/ainame/swift-claude-agent.git
+cd swift-claude-agent
+```
+
+If you already cloned the repository without submodules:
+
+```bash
+git submodule update --init --recursive
+```
+
 ## Status
 
 The library is intended to provide near-public parity with the OSS Python SDK while keeping a Swift-native API shape where appropriate.
