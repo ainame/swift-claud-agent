@@ -38,7 +38,7 @@ Add the package dependency to your `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/ainame/swift-claude-agent.git", branch: "main")
+    .package(url: "https://github.com/ainame/swift-claude-agent.git", from: "0.0.1")
 ]
 ```
 
