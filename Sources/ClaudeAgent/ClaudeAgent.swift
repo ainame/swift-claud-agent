@@ -21,4 +21,21 @@ public enum ClaudeAgent {
             }
         }
     }
+
+    public static func listSessions(
+        directory: String? = nil,
+        limit: Int? = nil,
+        includeWorktrees: Bool = true
+    ) -> [SDKSessionInfo] {
+        listSessionsImpl(directory: directory, limit: limit, includeWorktrees: includeWorktrees)
+    }
+
+    public static func getSessionMessages(
+        sessionID: String,
+        directory: String? = nil,
+        limit: Int? = nil,
+        offset: Int = 0
+    ) -> [SessionTranscriptMessage] {
+        getSessionMessagesImpl(sessionID: sessionID, directory: directory, limit: limit, offset: offset)
+    }
 }

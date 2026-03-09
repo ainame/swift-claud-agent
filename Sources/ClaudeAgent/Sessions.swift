@@ -2,25 +2,6 @@ import Foundation
 
 private let sessionUUIDPattern = try! NSRegularExpression(pattern: "^[0-9a-fA-F-]{36}$")
 
-extension ClaudeAgent {
-    public static func listSessions(
-        directory: String? = nil,
-        limit: Int? = nil,
-        includeWorktrees: Bool = true
-    ) -> [SDKSessionInfo] {
-        listSessionsImpl(directory: directory, limit: limit, includeWorktrees: includeWorktrees)
-    }
-
-    public static func getSessionMessages(
-        sessionID: String,
-        directory: String? = nil,
-        limit: Int? = nil,
-        offset: Int = 0
-    ) -> [SessionTranscriptMessage] {
-        getSessionMessagesImpl(sessionID: sessionID, directory: directory, limit: limit, offset: offset)
-    }
-}
-
 func listSessionsImpl(
     directory: String? = nil,
     limit: Int? = nil,
