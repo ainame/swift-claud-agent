@@ -24,6 +24,6 @@ The current implementation now covers near-public parity with the OSS Python SDK
 
 The remaining intentionally loose areas are the same ones that are open-ended in the upstream protocol: arbitrary user JSON schemas, future hook payload extensions, and future MCP config/status variants.
 
-For a minimal executable example, see [Demo/Package.swift](/Users/ainame/ghq/github.com/ainame/swift-claude-agent/Demo/Package.swift) and [Demo/Sources/ClaudeAgentDemo/main.swift](/Users/ainame/ghq/github.com/ainame/swift-claude-agent/Demo/Sources/ClaudeAgentDemo/main.swift).
+For a minimal executable example, see [Demo/Package.swift](/Users/ainame/ghq/github.com/ainame/swift-claude-agent/Demo/Package.swift) and [Demo/Sources/ClaudeAgentDemo/App.swift](/Users/ainame/ghq/github.com/ainame/swift-claude-agent/Demo/Sources/ClaudeAgentDemo/App.swift).
 
 See [NOTICE](/Users/ainame/ghq/github.com/ainame/swift-claude-agent/NOTICE) for attribution and upstream references.
