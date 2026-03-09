@@ -14,7 +14,7 @@ struct ClaudeAgentDemo {
         let options = ClaudeAgentOptions()
 
         do {
-            for try await message in query(prompt: prompt, options: options) {
+            for try await message in ClaudeAgent.query(prompt: prompt, options: options) {
                 switch message {
                 case .assistant(let assistant):
                     for block in assistant.content {
