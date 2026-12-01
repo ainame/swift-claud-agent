@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+Vendored upstream: Claude Agent SDK for Python `v0.2.189` (`6c1b03f920981a5e93efae884a31fadbfabb9418`). The verified parity baseline is still `v0.1.48`; see `UPSTREAM.md` for the catch-up backlog.
+
+### Added
+
+- `ContentBlock.serverToolUse(ServerToolUseBlock)` and `ContentBlock.serverToolResult(ServerToolResultBlock)` for server-side tool calls such as `advisor` and `web_search`, with an extensible `ServerToolName`.
+
+### Changed
+
+- Content blocks of types this SDK does not model are now skipped, matching the Python SDK. Previously an assistant or user message containing one failed to decode with `ClaudeAgentError.invalidMessage`.
+- User messages now read only `text`, `tool_use` and `tool_result` blocks, matching the Python SDK; other block types there (including `thinking`) are skipped.
+- Breaking for exhaustive `switch` statements over `ContentBlock`: handle the two new cases or add `default`.
+
 ### Maintenance
 
 - Restored the upstream sync workflow as a repository skill (`.claude/skills/claude-agent-upstream-sync`) with a surface audit script (`Scripts/audit_python_surface.py`) and a helper for reading the TypeScript SDK type definitions as a secondary reference.

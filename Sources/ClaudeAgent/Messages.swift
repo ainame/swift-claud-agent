@@ -42,11 +42,68 @@ public struct ToolResultBlock: Sendable, Equatable {
     }
 }
 
+/// Name of a tool the API runs server-side on the model's behalf.
+///
+/// The set of server tools grows over time, so unknown names are kept as-is.
+public struct ServerToolName: RawRepresentable, Hashable, Sendable, ExpressibleByStringLiteral, CustomStringConvertible {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public init(stringLiteral value: String) {
+        self.rawValue = value
+    }
+
+    public var description: String { rawValue }
+
+    public static let advisor: ServerToolName = "advisor"
+    public static let webSearch: ServerToolName = "web_search"
+    public static let webFetch: ServerToolName = "web_fetch"
+    public static let codeExecution: ServerToolName = "code_execution"
+    public static let bashCodeExecution: ServerToolName = "bash_code_execution"
+    public static let textEditorCodeExecution: ServerToolName = "text_editor_code_execution"
+    public static let toolSearchToolRegex: ServerToolName = "tool_search_tool_regex"
+    public static let toolSearchToolBM25: ServerToolName = "tool_search_tool_bm25"
+}
+
+/// A server-side tool call (for example `advisor` or `web_search`).
+///
+/// The API executes these tools itself, so callers never return a result for them.
+public struct ServerToolUseBlock: Sendable, Equatable {
+    public let id: String
+    public let name: ServerToolName
+    public let input: [String: JSONValue]
+
+    public init(id: String, name: ServerToolName, input: [String: JSONValue]) {
+        self.id = id
+        self.name = name
+        self.input = input
+    }
+}
+
+/// The result of a server-side tool call.
+///
+/// `content` is the tool-specific payload as sent by the API; inspect
+/// `content["type"]` to tell result shapes apart.
+public struct ServerToolResultBlock: Sendable, Equatable {
+    public let toolUseID: String
+    public let content: [String: JSONValue]
+
+    public init(toolUseID: String, content: [String: JSONValue]) {
+        self.toolUseID = toolUseID
+        self.content = content
+    }
+}
+
 public enum ContentBlock: Sendable, Equatable {
     case text(TextBlock)
     case thinking(ThinkingBlock)
     case toolUse(ToolUseBlock)
     case toolResult(ToolResultBlock)
+    case serverToolUse(ServerToolUseBlock)
+    case serverToolResult(ServerToolResultBlock)
 }
 
 public enum AssistantMessageError: String, Sendable, Equatable {
