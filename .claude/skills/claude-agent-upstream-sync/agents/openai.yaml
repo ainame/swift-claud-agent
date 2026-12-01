@@ -1,0 +1,4 @@
+interface:
+  display_name: "Claude Agent SDK Sync"
+  short_description: "Sync the Swift port with the latest Python Claude Agent SDK"
+  default_prompt: "Use $claude-agent-upstream-sync to sync this Swift ClaudeAgent port with the latest stable anthropics/claude-agent-sdk-python release: move the vendored pin, audit the full surface, close one focused parity gap, refresh UPSTREAM.md, README.md and CHANGELOG.md, verify with swift test, and open a PR with a concise Changes / Validation / Remaining body."
