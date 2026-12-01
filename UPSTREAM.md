@@ -6,8 +6,8 @@ This repository ports the OSS [Claude Agent SDK for Python](https://github.com/a
 
 - Upstream repository: `anthropics/claude-agent-sdk-python` (MIT)
 - Vendored checkout: `vendor/claude-agent-sdk-python`
-- Vendored pin: [`v0.1.48`](https://github.com/anthropics/claude-agent-sdk-python/releases/tag/v0.1.48) at [`d6f035259f2d7ac0ec284fc1aa1211ac2cd7ca8b`](https://github.com/anthropics/claude-agent-sdk-python/commit/d6f035259f2d7ac0ec284fc1aa1211ac2cd7ca8b)
-- Verified parity baseline: `v0.1.48` at `d6f035259f2d7ac0ec284fc1aa1211ac2cd7ca8b`
+- Vendored pin: [`v0.2.189`](https://github.com/anthropics/claude-agent-sdk-python/releases/tag/v0.2.189) at [`6c1b03f920981a5e93efae884a31fadbfabb9418`](https://github.com/anthropics/claude-agent-sdk-python/commit/6c1b03f920981a5e93efae884a31fadbfabb9418)
+- Verified parity baseline: [`v0.1.48`](https://github.com/anthropics/claude-agent-sdk-python/releases/tag/v0.1.48) at `d6f035259f2d7ac0ec284fc1aa1211ac2cd7ca8b`, plus the `v0.2.189` items marked implemented below
 - Parity target: Python SDK public surface and behavior
 - Latest stable upstream at last review: [`v0.2.189`](https://github.com/anthropics/claude-agent-sdk-python/releases/tag/v0.2.189) (2026-11-25)
 - Last reviewed: 2026-12-01
@@ -31,15 +31,15 @@ Generate the inventory with:
 python3 Scripts/audit_python_surface.py --ref <tag> [--missing-only]
 ```
 
-On 2026-12-01 the Swift sources had name candidates for 173/192 items at `v0.1.48` and 178/303 at `v0.2.189`. Matches are review candidates, not verified parity.
+On 2026-12-01 the Swift sources had name candidates for 173/192 items at `v0.1.48` and 178/303 at `v0.2.189` before the catch-up started (183/303 after the content block slice). Matches are review candidates, not verified parity.
 
 ### Catch-up backlog: `v0.1.48` -> `v0.2.189`
 
-Ranked by user impact (I) and effort (E), 1-10. All items are **deferred** until a sync PR implements or classifies them.
+Ranked by user impact (I) and effort (E), 1-10. Items are **deferred** until a sync PR implements or classifies them; the Status column records outcomes.
 
-| Priority | Area | Upstream items | I / E | Notes |
+| Priority | Area | Upstream items | I / E | Status and notes |
 | --- | --- | --- | --- | --- |
-| 1 | Content block decoding | `server_tool_use`, `advisor_tool_result`, `ServerToolUseBlock`, `ServerToolResultBlock`, `ServerToolName` | 9 / 3 | `MessageParser.parseContentBlocks` throws on unknown block types, so an assistant message carrying a server tool block fails to decode. Add the blocks and preserve unknown block types instead of throwing. |
+| 1 | Content block decoding | `server_tool_use`, `advisor_tool_result`, `ServerToolUseBlock`, `ServerToolResultBlock`, `ServerToolName` | 9 / 3 | **Implemented** (2026-12-01): `ContentBlock.serverToolUse` / `.serverToolResult`, extensible `ServerToolName`. Unknown block types are now skipped like the Python parser instead of failing the whole message; malformed known blocks still throw. Tests mirror upstream `test_message_parser.py` fixtures. |
 | 2 | New message types | `rate_limit_event` (`RateLimitEvent`, `RateLimitInfo`, `RateLimitStatus`, `RateLimitType`), `conversation_reset`, `task_updated` (`TaskUpdatedMessage`, `TaskUpdatedStatus`, `TERMINAL_TASK_STATUSES`), `mirror_error`, `hook_started` / `HookEventMessage`, `MessageOrigin`, `DeferredToolUse`, `ModelUsage` | 8 / 4 | Currently dropped (`nil`) or reduced to a generic `SystemMessage`. |
 | 3 | System init and result details | `SystemInitData`, `SystemInitMcpServer`, `SystemInitPlugin`, `SystemInitPluginError`, `FastModeState`, `FastModeDisabledReason`, `ResultError` | 6 / 3 | Typed views over existing payloads. |
 | 4 | Options and CLI flags | `strict_mcp_config`, `include_hook_events`, `forward_subagent_text`, `verbatim_prompts`, `resume_session_at`, `resume_drops_turn`, `skills`, `load_timeout_ms`, `task_budget` (`TaskBudget`), `client_app`; flags `--strict-mcp-config`, `--include-hook-events`, `--system-prompt-file`, `--task-budget`, `--thinking`, `--thinking-display` | 7 / 4 | Check minimum CLI versions (`VERBATIM_PROMPTS_MINIMUM_CLAUDE_CODE_VERSION` etc.) in `subprocess_cli.py`. Re-check `ThinkingConfig` encoding against the new `--thinking` flags. |
