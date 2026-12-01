@@ -4,7 +4,7 @@ Swift port of the OSS [Claude Agent SDK for Python](https://github.com/anthropic
 
 This package talks to the local `claude` CLI over the SDK `stream-json` protocol and uses [swift-subprocess](https://github.com/swiftlang/swift-subprocess) for process management.
 
-Current upstream parity baseline: Claude Agent SDK for Python `v0.1.48` at commit `d6f035259f2d7ac0ec284fc1aa1211ac2cd7ca8b`. See [UPSTREAM.md](UPSTREAM.md) for maintenance details and [NOTICE](NOTICE) for attribution.
+Current upstream parity baseline: Claude Agent SDK for Python `v0.1.48` at commit `d6f035259f2d7ac0ec284fc1aa1211ac2cd7ca8b`. Newer upstream releases are being caught up; see [UPSTREAM.md](UPSTREAM.md) for the backlog and maintenance details and [NOTICE](NOTICE) for attribution.
 
 ## Repository Setup
 

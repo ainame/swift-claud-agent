@@ -30,9 +30,15 @@ These instructions apply to the entire repository.
   - Missing sessions, transcripts, or config data should resolve to empty arrays rather than errors when practical.
 - Do not replace the subprocess transport architecture unless a missing upstream feature requires it.
 - Preserve attribution and licensing files.
-- Use [UPSTREAM.md](/Users/ainame/ghq/github.com/ainame/swift-claude-agent/UPSTREAM.md) as the maintainer-facing source for current upstream baseline details and sync procedure.
-- Use `vendor/claude-agent-sdk-python` as the canonical local upstream checkout when it exists.
-- When parity work advances the upstream Python baseline, update `UPSTREAM.md`, `NOTICE`, `README.md`, and `CHANGELOG.md` together.
+
+## Upstream Sync
+
+- Use the repository skill `.claude/skills/claude-agent-upstream-sync` (linked from `.codex/skills`) for sync and parity work.
+- `anthropics/claude-agent-sdk-python` is the only parity target and porting source. Use `vendor/claude-agent-sdk-python` as the local checkout; if it is empty or uninitialized, repair it before deciding whether a new release exists.
+- The TypeScript SDK (`@anthropic-ai/claude-agent-sdk`) is proprietary. Its published type definitions may be read outside the repository to confirm wire shapes; never vendor, commit or copy its code or comments.
+- Resolve the latest stable release from a live source (`gh release list`) before trusting local tags. Never move the submodule pin backwards.
+- Run `python3 Scripts/audit_python_surface.py --ref <tag>` and classify every reported item in `UPSTREAM.md` as implemented, intentionally unsupported, or deferred.
+- `UPSTREAM.md` is the canonical record of the vendored pin, verified parity baseline, backlog and intentional deviations. When the pin or baseline changes, update `UPSTREAM.md`, `README.md` and `CHANGELOG.md` together. Change `NOTICE` only when attribution requirements change.
 
 ## Verification
 
