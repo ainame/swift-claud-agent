@@ -1,41 +1,80 @@
 # Upstream
 
-This repository ports the OSS Claude Agent SDK for Python to Swift.
+This repository ports the OSS [Claude Agent SDK for Python](https://github.com/anthropics/claude-agent-sdk-python) to Swift. The sync workflow lives in the repository skill [`.claude/skills/claude-agent-upstream-sync`](.claude/skills/claude-agent-upstream-sync/SKILL.md) (also linked from `.codex/skills`).
 
-## Current Baseline
+## Recorded Upstream Basis
 
-- Upstream repository: <https://github.com/anthropics/claude-agent-sdk-python>
-- Release inspected locally: `v0.1.48`
-- Commit inspected locally: `d6f035259f2d7ac0ec284fc1aa1211ac2cd7ca8b`
-- Canonical local checkout: `vendor/claude-agent-sdk-python`
+- Upstream repository: `anthropics/claude-agent-sdk-python` (MIT)
+- Vendored checkout: `vendor/claude-agent-sdk-python`
+- Vendored pin: [`v0.1.48`](https://github.com/anthropics/claude-agent-sdk-python/releases/tag/v0.1.48) at [`d6f035259f2d7ac0ec284fc1aa1211ac2cd7ca8b`](https://github.com/anthropics/claude-agent-sdk-python/commit/d6f035259f2d7ac0ec284fc1aa1211ac2cd7ca8b)
+- Verified parity baseline: `v0.1.48` at `d6f035259f2d7ac0ec284fc1aa1211ac2cd7ca8b`
+- Parity target: Python SDK public surface and behavior
+- Latest stable upstream at last review: [`v0.2.189`](https://github.com/anthropics/claude-agent-sdk-python/releases/tag/v0.2.189) (2026-11-25)
+- Last reviewed: 2026-12-01
 
-## Source Of Truth
+The vendored pin says which upstream checkout is bundled. The verified parity baseline advances only when every item the audit reports for that release is classified below as implemented, intentionally unsupported, or deferred with a reason.
 
-- Python SDK behavior and public surface are the parity source of truth.
-- `NOTICE` is the legal attribution/source-of-truth record for upstream provenance.
-- This file is the maintainer-facing summary of the current upstream baseline and sync process.
+## Upstream Sources
+
+| Source | Role |
+| --- | --- |
+| `anthropics/claude-agent-sdk-python` | Primary. Parity target, behavioral spec (source, tests, examples) and the only porting and attribution source. |
+| `@anthropic-ai/claude-agent-sdk` npm type definitions (`sdk.d.ts`, `sdk-tools.d.ts`) | Secondary. Proprietary package without public source; read only to confirm wire shapes and spot upcoming features. Never vendored or copied. See [typescript-reference.md](.claude/skills/claude-agent-upstream-sync/references/typescript-reference.md). |
+
+Upstream target review (2026-12-01): the Python SDK is actively released (637 commits between `v0.1.48` and `v0.2.189`) and still drives the `claude` CLI over a subprocess `stream-json` transport, so it remains the right target. No other open-source Claude Agent SDK exists under `anthropics`; `claude-agent-sdk-typescript` contains only docs, examples and a changelog.
+
+## Coverage Audit
+
+Generate the inventory with:
+
+```bash
+python3 Scripts/audit_python_surface.py --ref <tag> [--missing-only]
+```
+
+On 2026-12-01 the Swift sources had name candidates for 173/192 items at `v0.1.48` and 167/303 at `v0.2.189`. Matches are review candidates, not verified parity.
+
+### Catch-up backlog: `v0.1.48` -> `v0.2.189`
+
+Ranked by user impact (I) and effort (E), 1-10. All items are **deferred** until a sync PR implements or classifies them.
+
+| Priority | Area | Upstream items | I / E | Notes |
+| --- | --- | --- | --- | --- |
+| 1 | Content block decoding | `server_tool_use`, `advisor_tool_result`, `ServerToolUseBlock`, `ServerToolResultBlock`, `ServerToolName` | 9 / 3 | `MessageParser.parseContentBlocks` throws on unknown block types, so an assistant message carrying a server tool block fails to decode. Add the blocks and preserve unknown block types instead of throwing. |
+| 2 | New message types | `rate_limit_event` (`RateLimitEvent`, `RateLimitInfo`, `RateLimitStatus`, `RateLimitType`), `conversation_reset`, `task_updated` (`TaskUpdatedMessage`, `TaskUpdatedStatus`, `TERMINAL_TASK_STATUSES`), `mirror_error`, `hook_started` / `HookEventMessage`, `MessageOrigin`, `DeferredToolUse`, `ModelUsage` | 8 / 4 | Currently dropped (`nil`) or reduced to a generic `SystemMessage`. |
+| 3 | System init and result details | `SystemInitData`, `SystemInitMcpServer`, `SystemInitPlugin`, `SystemInitPluginError`, `FastModeState`, `FastModeDisabledReason`, `ResultError` | 6 / 3 | Typed views over existing payloads. |
+| 4 | Options and CLI flags | `strict_mcp_config`, `include_hook_events`, `forward_subagent_text`, `verbatim_prompts`, `resume_session_at`, `resume_drops_turn`, `skills`, `load_timeout_ms`, `task_budget` (`TaskBudget`), `client_app`; flags `--strict-mcp-config`, `--include-hook-events`, `--system-prompt-file`, `--task-budget`, `--thinking`, `--thinking-display` | 7 / 4 | Check minimum CLI versions (`VERBATIM_PROMPTS_MINIMUM_CLAUDE_CODE_VERSION` etc.) in `subprocess_cli.py`. Re-check `ThinkingConfig` encoding against the new `--thinking` flags. |
+| 5 | Control protocol | `get_context_usage` request and `ContextUsageResponse` / `ContextUsageCategory`, `CanUseToolShadowedWarning` | 6 / 3 | Includes the new `ClaudeSDKClient.get_context_usage` method. |
+| 6 | Session helpers | `get_session_info`, `list_subagents`, `get_subagent_messages` | 6 / 4 | Keep async, empty-array semantics. |
+| 7 | Session mutations | `rename_session`, `tag_session`, `delete_session`, `ForkSessionResult` | 5 / 5 | Writes to transcripts; needs careful fixtures. |
+| 8 | Typed hook payloads | `*HookInput`, `*HookSpecificOutput`, `HookJSONOutput`, `HookEffort`, `BackgroundTaskSummary`, `SessionCronSummary` and new hook outputs (model switch, elicitation, cwd/file change, worktree, message display, post-tool batch, permission denied) | 5 / 6 | Swift keeps `HookInput` as JSON (intentional); decide whether to add typed accessors. |
+| 9 | Session store | `SessionStore`, `InMemorySessionStore`, `SessionStoreEntry`, `SessionKey`, `session_store`, `session_store_flush`, `--session-mirror`, `*_from_store`, `*_via_store`, `import_session_to_store`, `project_key_for_directory`, `fold_session_summary`, `MirrorErrorMessage`, `testing.session_store_conformance` | 4 / 9 | Large subsystem (transcript mirroring, batching, resume from store). Design a Swift protocol before porting. |
+| 10 | Transport abstraction | `Transport`, `McpSdkServerConfig` | 3 / 6 | Swift intentionally exposes only the subprocess transport (see deviations). Revisit only on request. |
+| 11 | Errors | `CLIConnectionError` | 3 / 2 | Map to an existing or new `ClaudeAgentError` case. |
+
+### TypeScript-only candidates
+
+Seen in `@anthropic-ai/claude-agent-sdk@0.3.334` type definitions but not in Python `v0.2.189`. Not planned unless requested or adopted by Python: `archiveSession` / `unarchiveSession`, `prewarm`, `startup`, `resolveSettings`, and additional `SDKMessage` variants such as API retry, tool progress, auth status, memory recall, prompt suggestion and session state change messages.
+
+## Intentional Swift Deviations
+
+| Upstream | Swift | Reason |
+| --- | --- | --- |
+| Bundled CLI inside the Python wheel | `claude` resolved from `PATH` (or `cliPath`) | Swift packages cannot bundle the CLI binary; documented requirement. |
+| Free functions (`query`, `list_sessions`, ...) | `ClaudeAgent` static namespace | Swift API shape; see `AGENTS.md`. |
+| `ClaudeSDKClient` | `ClaudeAgentClient` | Swift naming. |
+| `add_dirs`, `extra_args`, `debug_stderr` | `addDirectories`, `extraArguments`, `stderrHandler` | Swift naming; `debug_stderr` is deprecated upstream. |
+| Error classes (`CLINotFoundError`, `ProcessError`, `CLIJSONDecodeError`) | `ClaudeAgentError` enum cases | Swift error modeling. |
+| `PermissionResultAllow` / `PermissionResultDeny` | `PermissionResult` enum | Swift enum with associated values. |
+| `ThinkingConfig*` TypedDicts | `ThinkingConfig` enum | Swift enum with associated values. |
+| Hook input TypedDicts | `HookInput` (`[String: JSONValue]`) | Open-ended payloads stay flexible. |
+| Custom `Transport` | Subprocess transport only | Architecture rule in `AGENTS.md`. |
+
+Verified renames are also listed in `ALIASES` in `Scripts/audit_python_surface.py`.
 
 ## Files To Keep In Sync
 
-- [NOTICE](/Users/ainame/ghq/github.com/ainame/swift-claude-agent/NOTICE)
-  - Record the upstream repository, exact commit, and matching release tag if one exists.
-- [README.md](/Users/ainame/ghq/github.com/ainame/swift-claude-agent/README.md)
-  - Keep the short baseline note aligned with this file and `NOTICE`.
-- [CHANGELOG.md](/Users/ainame/ghq/github.com/ainame/swift-claude-agent/CHANGELOG.md)
-  - Record the upstream baseline in the release that introduces or advances it.
-- [AGENTS.md](/Users/ainame/ghq/github.com/ainame/swift-claude-agent/AGENTS.md)
-  - Keep the maintenance guidance aligned with this file.
-
-## Refresh Procedure
-
-1. Inspect the upstream repo locally from the vendored submodule.
-2. Resolve the exact commit and matching tag:
-
-```bash
-git -C vendor/claude-agent-sdk-python rev-parse HEAD
-git -C vendor/claude-agent-sdk-python describe --tags --exact-match <commit>
-```
-
-3. Port the upstream changes across code, tests, fixtures, and docs.
-4. Update this file, `NOTICE`, `README.md`, and `CHANGELOG.md` together if the baseline changed.
-5. Verify with `swift test` and `swift build`.
+- `UPSTREAM.md`: this file; the canonical record of the basis, backlog and deviations.
+- `CHANGELOG.md`: records the vendored upstream release in the release that advances it.
+- `README.md`: short baseline note matching this file.
+- `NOTICE`: legal attribution only; change it only when attribution requirements change.
+- `AGENTS.md`: maintenance rules.

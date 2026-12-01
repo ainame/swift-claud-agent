@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Maintenance
+
+- Restored the upstream sync workflow as a repository skill (`.claude/skills/claude-agent-upstream-sync`) with a surface audit script (`Scripts/audit_python_surface.py`) and a helper for reading the TypeScript SDK type definitions as a secondary reference.
+- Recorded the catch-up backlog from Claude Agent SDK for Python `v0.1.48` to `v0.2.189` in `UPSTREAM.md`. The parity baseline remains `v0.1.48`.
+- `NOTICE` now holds legal attribution only; the upstream basis lives in `UPSTREAM.md`.
+
 ## 0.0.2
 
 ### Breaking Changes

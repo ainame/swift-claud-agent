@@ -3,7 +3,7 @@ This project ports the public OSS Claude Agent SDK for Python to Swift.
 Attribution:
 - Claude Agent SDK for Python
   Repository: https://github.com/anthropics/claude-agent-sdk-python
-  Release inspected locally: v0.1.48
-  Commit inspected locally: d6f035259f2d7ac0ec284fc1aa1211ac2cd7ca8b
   License: MIT
   Copyright (c) 2025 Anthropic, PBC
+
+The upstream release and commit this port is based on are recorded in UPSTREAM.md.
