@@ -46,7 +46,7 @@ enum MessageParser {
         if let text = contentValue.stringValue {
             content = .text(text)
         } else if let blocks = contentValue.arrayValue {
-            content = .blocks(try parseContentBlocks(blocks))
+            content = .blocks(try parseContentBlocks(blocks, allowedTypes: userContentBlockTypes))
         } else {
             throw ClaudeAgentError.invalidMessage("unsupported user content")
         }
@@ -215,13 +215,25 @@ enum MessageParser {
         )
     }
 
-    private static func parseContentBlocks(_ blocks: [JSONValue]) throws -> [ContentBlock] {
-        try blocks.map { block in
+    /// Parses content blocks. Block types this SDK does not model are skipped,
+    /// matching the upstream Python parser, so new CLI block types never make
+    /// the whole message fail to decode.
+    /// Block types the upstream parser reads from user messages; others are skipped.
+    private static let userContentBlockTypes: Set<String> = ["text", "tool_use", "tool_result"]
+
+    private static func parseContentBlocks(
+        _ blocks: [JSONValue],
+        allowedTypes: Set<String>? = nil
+    ) throws -> [ContentBlock] {
+        try blocks.compactMap { block -> ContentBlock? in
             guard
                 let object = block.objectValue,
                 let type = object["type"]?.stringValue
             else {
                 throw ClaudeAgentError.invalidMessage("content block missing type")
+            }
+            if let allowedTypes, !allowedTypes.contains(type) {
+                return nil
             }
 
             switch type {
@@ -258,8 +270,27 @@ enum MessageParser {
                         isError: object["is_error"]?.boolValue
                     )
                 )
+            case "server_tool_use":
+                guard
+                    let id = object["id"]?.stringValue,
+                    let name = object["name"]?.stringValue,
+                    let input = object["input"]?.objectValue
+                else {
+                    throw ClaudeAgentError.invalidMessage("server_tool_use block missing fields")
+                }
+                return .serverToolUse(
+                    ServerToolUseBlock(id: id, name: ServerToolName(rawValue: name), input: input)
+                )
+            case "advisor_tool_result":
+                guard
+                    let toolUseID = object["tool_use_id"]?.stringValue,
+                    let content = object["content"]?.objectValue
+                else {
+                    throw ClaudeAgentError.invalidMessage("advisor_tool_result block missing fields")
+                }
+                return .serverToolResult(ServerToolResultBlock(toolUseID: toolUseID, content: content))
             default:
-                throw ClaudeAgentError.invalidMessage("unsupported content block type \(type)")
+                return nil
             }
         }
     }
