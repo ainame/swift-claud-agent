@@ -317,7 +317,7 @@ private func jsonStringFieldRegex(key: String) -> NSRegularExpression? {
     return try? NSRegularExpression(pattern: pattern)
 }
 
-private func extractLastJSONStringField(from text: String, key: String) -> String? {
+func extractLastJSONStringField(from text: String, key: String) -> String? {
     guard let regex = jsonStringFieldRegex(key: key) else { return nil }
     let nsRange = NSRange(text.startIndex..., in: text)
     let matches = regex.matches(in: text, range: nsRange)
@@ -325,7 +325,7 @@ private func extractLastJSONStringField(from text: String, key: String) -> Strin
     return decodeJSONStringLiteralContents(String(text[range]))
 }
 
-private func extractFirstPrompt(from lines: [Substring]) -> String? {
+func extractFirstPrompt(from lines: [Substring]) -> String? {
     for line in lines {
         guard line.contains("\"type\":\"user\"") || line.contains("\"type\": \"user\"") else { continue }
         guard !line.contains("\"tool_result\""),
@@ -366,7 +366,7 @@ private func readSessionFile(sessionID: String, directory: String?) async -> Str
 /// Finds the first non-empty `<sessionID>.jsonl`: in the project directory
 /// and its git worktrees when `directory` is given, otherwise in every
 /// project directory.
-private func resolveSessionFileURL(sessionID: String, directory: String?) async -> URL? {
+func resolveSessionFileURL(sessionID: String, directory: String?) async -> URL? {
     let fileName = "\(sessionID).jsonl"
     func candidate(in projectDirectory: URL) -> URL? {
         let url = projectDirectory.appendingPathComponent(fileName)
@@ -530,7 +530,7 @@ private func makeSessionTranscriptMessage(
     )
 }
 
-private func isValidSessionUUID(_ value: String) -> Bool {
+func isValidSessionUUID(_ value: String) -> Bool {
     let range = NSRange(location: 0, length: value.utf16.count)
     return sessionUUIDPattern.firstMatch(in: value, options: [], range: range) != nil
 }

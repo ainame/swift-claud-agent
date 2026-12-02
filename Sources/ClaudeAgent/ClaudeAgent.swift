@@ -76,4 +76,32 @@ public enum ClaudeAgent {
     ) async -> [SessionTranscriptMessage] {
         await getSessionMessagesImpl(sessionID: sessionID, directory: directory, limit: limit, offset: offset)
     }
+
+    /// Renames a session by appending a custom-title entry; the latest title wins.
+    /// Throws ``ClaudeAgentError/sessionNotFound(_:)`` when the session is missing.
+    public static func renameSession(sessionID: String, title: String, directory: String? = nil) async throws {
+        try await renameSessionImpl(sessionID: sessionID, title: title, directory: directory)
+    }
+
+    /// Tags a session (Unicode-sanitized), or clears the tag when `tag` is nil.
+    public static func tagSession(sessionID: String, tag: String?, directory: String? = nil) async throws {
+        try await tagSessionImpl(sessionID: sessionID, tag: tag, directory: directory)
+    }
+
+    /// Deletes a session file and its subagent transcripts. This cannot be undone.
+    public static func deleteSession(sessionID: String, directory: String? = nil) async throws {
+        try await deleteSessionImpl(sessionID: sessionID, directory: directory)
+    }
+
+    /// Copies a session into a new session with fresh message UUIDs, optionally
+    /// truncated after `upToMessageID`. The fork is titled `title`, or
+    /// "<original title> (fork)".
+    public static func forkSession(
+        sessionID: String,
+        directory: String? = nil,
+        upToMessageID: String? = nil,
+        title: String? = nil
+    ) async throws -> ForkSessionResult {
+        try await forkSessionImpl(sessionID: sessionID, directory: directory, upToMessageID: upToMessageID, title: title)
+    }
 }
