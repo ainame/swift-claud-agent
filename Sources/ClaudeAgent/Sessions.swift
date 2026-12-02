@@ -474,36 +474,229 @@ private func parseTranscriptEntries(_ content: String) -> [TranscriptEntry] {
         }
 }
 
+/// Rebuilds the main conversation: picks the newest main-thread user or
+/// assistant leaf, walks `parentUuid` links back to the root, then restores
+/// parallel tool calls and results that the single chain skips (upstream
+/// `_build_conversation_chain`).
 private func buildConversationChain(_ entries: [TranscriptEntry]) -> [TranscriptEntry] {
     guard !entries.isEmpty else { return [] }
-    let byUUID = Dictionary(uniqueKeysWithValues: entries.compactMap { entry in
-        entry["uuid"]?.stringValue.map { ($0, entry) }
-    })
+    var byUUID: [String: TranscriptEntry] = [:]
+    var orderedUUIDs: [String] = []
+    var entryIndex: [String: Int] = [:]
+    for (index, entry) in entries.enumerated() {
+        guard let uuid = entry["uuid"]?.stringValue else { continue }
+        if byUUID[uuid] == nil {
+            orderedUUIDs.append(uuid)
+        }
+        byUUID[uuid] = entry
+        entryIndex[uuid] = index
+    }
     let parentUUIDs = Set(entries.compactMap { $0["parentUuid"]?.stringValue })
-    let terminals = entries.filter { entry in
-        guard let uuid = entry["uuid"]?.stringValue else { return false }
-        return !parentUUIDs.contains(uuid)
-    }
-    guard let leaf = terminals.last(where: {
-        let type = $0["type"]?.stringValue
-        return (type == "user" || type == "assistant") && $0["isSidechain"]?.boolValue != true
-    }) ?? terminals.last else {
-        return []
-    }
 
-    var chain: [TranscriptEntry] = []
-    var current: TranscriptEntry? = leaf
-    var seen = Set<String>()
-    while let entry = current, let uuid = entry["uuid"]?.stringValue, !seen.contains(uuid) {
-        seen.insert(uuid)
-        chain.append(entry)
-        if let parentUUID = entry["parentUuid"]?.stringValue {
-            current = byUUID[parentUUID]
-        } else {
-            current = nil
+    // From each terminal, walk up to the nearest user/assistant entry.
+    var leaves: [TranscriptEntry] = []
+    for terminal in entries where !parentUUIDs.contains(terminal["uuid"]?.stringValue ?? "") {
+        var current: TranscriptEntry? = terminal
+        var seen = Set<String>()
+        while let entry = current, let uuid = entry["uuid"]?.stringValue, !seen.contains(uuid) {
+            seen.insert(uuid)
+            if ["user", "assistant"].contains(entry["type"]?.stringValue) {
+                leaves.append(entry)
+                break
+            }
+            current = entry["parentUuid"]?.stringValue.flatMap { byUUID[$0] }
         }
     }
-    return chain.reversed()
+    guard !leaves.isEmpty else { return [] }
+
+    let mainLeaves = leaves.filter {
+        $0["isSidechain"]?.boolValue != true && !isTruthy($0["teamName"]) && $0["isMeta"]?.boolValue != true
+    }
+    let candidates = mainLeaves.isEmpty ? leaves : mainLeaves
+    let leaf = candidates.max { (entryIndex[$0["uuid"]?.stringValue ?? ""] ?? -1) < (entryIndex[$1["uuid"]?.stringValue ?? ""] ?? -1) }!
+
+    var chain: [TranscriptEntry] = []
+    var chainSeen = Set<String>()
+    var current: TranscriptEntry? = leaf
+    while let entry = current, let uuid = entry["uuid"]?.stringValue, !chainSeen.contains(uuid) {
+        chainSeen.insert(uuid)
+        chain.append(entry)
+        current = entry["parentUuid"]?.stringValue.flatMap { byUUID[$0] }
+    }
+    chain.reverse()
+    return recoverOrphanedParallelToolResults(byUUID: byUUID, orderedUUIDs: orderedUUIDs, chain: chain, seen: &chainSeen)
+}
+
+private func isTruthy(_ value: JSONValue?) -> Bool {
+    switch value {
+    case nil, .null?: return false
+    case .bool(let flag)?: return flag
+    case .string(let text)?: return !text.isEmpty
+    case .number(let number)?: return number != 0
+    case .array(let array)?: return !array.isEmpty
+    case .object(let object)?: return !object.isEmpty
+    }
+}
+
+private func assistantMessageID(_ entry: TranscriptEntry) -> String? {
+    guard entry["type"]?.stringValue == "assistant",
+          let id = entry["message"]?.objectValue?["id"]?.stringValue, !id.isEmpty
+    else { return nil }
+    return id
+}
+
+private func contentBlockIDs(_ entry: TranscriptEntry, blockType: String, idField: String) -> [String] {
+    guard let content = entry["message"]?.objectValue?["content"]?.arrayValue else { return [] }
+    return content.compactMap { block in
+        guard let object = block.objectValue, object["type"]?.stringValue == blockType else { return nil }
+        return object[idField]?.stringValue
+    }
+}
+
+private func isToolResultEntry(_ entry: TranscriptEntry) -> Bool {
+    guard entry["type"]?.stringValue == "user",
+          let parent = entry["parentUuid"]?.stringValue, !parent.isEmpty,
+          let content = entry["message"]?.objectValue?["content"]?.arrayValue
+    else { return false }
+    return content.contains { $0.objectValue?["type"]?.stringValue == "tool_result" }
+}
+
+private func sameWriter(_ a: TranscriptEntry, _ b: TranscriptEntry) -> Bool {
+    (a["isSidechain"]?.boolValue == true) == (b["isSidechain"]?.boolValue == true)
+        && a["agentId"] == b["agentId"]
+}
+
+/// Parallel tool calls are written as sibling assistant entries (one per
+/// `tool_use`) sharing a message ID, each answered by its own tool-result
+/// entry, but `parentUuid` links only one of them into the chain. Re-insert
+/// the skipped siblings and results after the chain's anchor for that message.
+private func recoverOrphanedParallelToolResults(
+    byUUID: [String: TranscriptEntry],
+    orderedUUIDs: [String],
+    chain: [TranscriptEntry],
+    seen: inout Set<String>
+) -> [TranscriptEntry] {
+    let chainAssistants = chain.filter { $0["type"]?.stringValue == "assistant" }
+    var anchorByMessageID: [String: TranscriptEntry] = [:]
+    for entry in chainAssistants {
+        if let id = assistantMessageID(entry) {
+            anchorByMessageID[id] = entry
+        }
+    }
+    guard !anchorByMessageID.isEmpty else { return chain }
+
+    var siblingsByMessageID: [String: [TranscriptEntry]] = [:]
+    // nil marks a call ID claimed by different responses (ambiguous).
+    var callOwner: [String: TranscriptEntry?] = [:]
+    var toolResultEntries: [TranscriptEntry] = []
+    for uuid in orderedUUIDs {
+        guard let entry = byUUID[uuid] else { continue }
+        if let messageID = assistantMessageID(entry) {
+            siblingsByMessageID[messageID, default: []].append(entry)
+            for callID in contentBlockIDs(entry, blockType: "tool_use", idField: "id") {
+                guard let existing = callOwner[callID] else {
+                    callOwner[callID] = entry
+                    continue
+                }
+                let sameResponse = existing.map { assistantMessageID($0) == messageID } ?? false
+                callOwner[callID] = sameResponse ? entry : TranscriptEntry?.none
+            }
+        } else if isToolResultEntry(entry) {
+            toolResultEntries.append(entry)
+        }
+    }
+
+    var resultsByAssistant: [String: [TranscriptEntry]] = [:]
+    for result in toolResultEntries {
+        resultsByAssistant[result["parentUuid"]!.stringValue!, default: []].append(result)
+        if let source = result["sourceToolAssistantUUID"]?.stringValue,
+           let sourceEntry = byUUID[source], sameWriter(result, sourceEntry) {
+            resultsByAssistant[source, default: []].append(result)
+        }
+        for callID in contentBlockIDs(result, blockType: "tool_result", idField: "tool_use_id") {
+            if let owner = callOwner[callID] ?? nil, sameWriter(result, owner), let ownerUUID = owner["uuid"]?.stringValue {
+                resultsByAssistant[ownerUUID, default: []].append(result)
+            }
+        }
+    }
+
+    var answeredOnChain: Set<String>?
+    var filePosition: [String: Int]?
+    var processed = Set<String>()
+    var inserts: [String: [TranscriptEntry]] = [:]
+    for assistant in chainAssistants {
+        guard let messageID = assistantMessageID(assistant), !processed.contains(messageID) else { continue }
+        processed.insert(messageID)
+        let group = siblingsByMessageID[messageID] ?? [assistant]
+        let memberUUIDs = Set(group.compactMap { $0["uuid"]?.stringValue })
+        var orphanedSiblings = group.filter { !seen.contains($0["uuid"]?.stringValue ?? "") }
+        var orphanedResults: [TranscriptEntry] = []
+        var strays: [TranscriptEntry] = []
+        var collected = Set<String>()
+        for member in group {
+            for result in resultsByAssistant[member["uuid"]?.stringValue ?? ""] ?? [] {
+                let uuid = result["uuid"]?.stringValue ?? ""
+                if seen.contains(uuid) || collected.contains(uuid) { continue }
+                collected.insert(uuid)
+                if memberUUIDs.contains(result["parentUuid"]?.stringValue ?? "") {
+                    orphanedResults.append(result)
+                } else {
+                    strays.append(result)
+                }
+            }
+        }
+        if !strays.isEmpty {
+            if answeredOnChain == nil || filePosition == nil {
+                answeredOnChain = Set(chain.flatMap { contentBlockIDs($0, blockType: "tool_result", idField: "tool_use_id") })
+                filePosition = Dictionary(uniqueKeysWithValues: orderedUUIDs.enumerated().map { ($1, $0) })
+            }
+            var answered = answeredOnChain!
+            for result in orphanedResults {
+                answered.formUnion(contentBlockIDs(result, blockType: "tool_result", idField: "tool_use_id"))
+            }
+            let positions = filePosition!
+            strays.sort { (positions[$0["uuid"]?.stringValue ?? ""] ?? 0) < (positions[$1["uuid"]?.stringValue ?? ""] ?? 0) }
+            for result in strays {
+                let callIDs = contentBlockIDs(result, blockType: "tool_result", idField: "tool_use_id")
+                let answersOpenCall = callIDs.contains { callID in
+                    guard !answered.contains(callID), let owner = callOwner[callID] ?? nil else { return false }
+                    return memberUUIDs.contains(owner["uuid"]?.stringValue ?? "")
+                }
+                guard answersOpenCall else { continue }
+                answered.formUnion(callIDs)
+                orphanedResults.append(result)
+            }
+        }
+        guard !orphanedSiblings.isEmpty || !orphanedResults.isEmpty else { continue }
+        let timestamp: (TranscriptEntry) -> String = { $0["timestamp"]?.stringValue ?? "" }
+        orphanedSiblings = stableSorted(orphanedSiblings, by: timestamp)
+        orphanedResults = stableSorted(orphanedResults, by: timestamp)
+        let recovered = orphanedSiblings + orphanedResults
+        for entry in recovered {
+            if let uuid = entry["uuid"]?.stringValue { seen.insert(uuid) }
+        }
+        if let anchorUUID = anchorByMessageID[messageID]?["uuid"]?.stringValue {
+            inserts[anchorUUID] = recovered
+        }
+    }
+    guard !inserts.isEmpty else { return chain }
+
+    var result: [TranscriptEntry] = []
+    for entry in chain {
+        result.append(entry)
+        result.append(contentsOf: inserts[entry["uuid"]?.stringValue ?? ""] ?? [])
+    }
+    return result
+}
+
+/// Sort that keeps the original order for equal keys, like Python's `sort`.
+private func stableSorted(_ entries: [TranscriptEntry], by key: (TranscriptEntry) -> String) -> [TranscriptEntry] {
+    entries.enumerated()
+        .sorted { lhs, rhs in
+            let (a, b) = (key(lhs.element), key(rhs.element))
+            return a != b ? a < b : lhs.offset < rhs.offset
+        }
+        .map(\.element)
 }
 
 private func isVisibleTranscriptEntry(_ entry: TranscriptEntry) -> Bool {
@@ -511,7 +704,7 @@ private func isVisibleTranscriptEntry(_ entry: TranscriptEntry) -> Bool {
     guard type == "user" || type == "assistant" else { return false }
     if entry["isMeta"]?.boolValue == true { return false }
     if entry["isSidechain"]?.boolValue == true { return false }
-    if entry["teamName"] != nil { return false }
+    if isTruthy(entry["teamName"]) { return false }
     return true
 }
 
