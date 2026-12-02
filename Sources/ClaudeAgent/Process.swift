@@ -187,7 +187,7 @@ actor ClaudeAgentProcess {
     }
 
     func send(prompt: String, sessionID: String = "") async throws {
-        let payload: [String: Any?] = [
+        var payload: [String: Any?] = [
             "type": "user",
             "session_id": sessionID,
             "message": [
@@ -196,6 +196,9 @@ actor ClaudeAgentProcess {
             ],
             "parent_tool_use_id": nil,
         ]
+        if options.verbatimPrompts {
+            payload["client_composed"] = true
+        }
         try await writeJSONObject(payload)
     }
 
@@ -246,6 +249,10 @@ actor ClaudeAgentProcess {
         return try decodeMCPStatusResponse(response)
     }
 
+    func getContextUsage() async throws -> ContextUsageResponse {
+        ContextUsageResponse(try await sendControlRequest(["subtype": "get_context_usage"]))
+    }
+
     func getServerInfo() -> ServerInfo? {
         initializationResult
     }
@@ -288,11 +295,33 @@ actor ClaudeAgentProcess {
             }
         }
 
-        let request: [String: Any?] = [
+        var request: [String: Any?] = [
             "subtype": "initialize",
             "hooks": hooksConfig.isEmpty ? nil : hooksConfig,
-            "agents": options.agents.isEmpty ? nil : try encodeAgents(),
         ]
+        if !options.agents.isEmpty {
+            request["agents"] = try encodeAgents()
+        }
+        switch options.systemPrompt {
+        case .preset(let preset)?:
+            if let exclude = preset.excludeDynamicSections {
+                request["excludeDynamicSections"] = exclude
+            }
+            if let snapshot = preset.snapshot {
+                request["systemPromptSnapshot"] = snapshot
+            }
+        case .custom(_, let snapshot?)?:
+            request["systemPromptSnapshot"] = snapshot
+        default:
+            break
+        }
+        // `.all` and unset are the same on the wire (no filter).
+        if case .list(let names)? = options.skills {
+            request["skills"] = names
+        }
+        if options.forwardSubagentText {
+            request["forwardSubagentText"] = true
+        }
         let response = try await sendControlRequest(request)
         initializationResult = ServerInfo(
             commands: response["commands"]?.arrayValue ?? [],
@@ -643,17 +672,19 @@ actor ClaudeAgentProcess {
     private func buildArguments() throws -> [String] {
         var arguments = ["--output-format", "stream-json", "--verbose", "--input-format", "stream-json"]
 
-        if let systemPrompt = options.systemPrompt {
-            switch systemPrompt {
-            case .text(let text):
-                arguments.append(contentsOf: ["--system-prompt", text])
-            case .preset(let preset):
-                if let append = preset.append {
-                    arguments.append(contentsOf: ["--append-system-prompt", append])
-                }
-            }
-        } else {
+        switch options.systemPrompt {
+        case nil:
             arguments.append(contentsOf: ["--system-prompt", ""])
+        case .text(let text)?:
+            arguments.append(contentsOf: ["--system-prompt", text])
+        case .custom(let prompt, _)?:
+            arguments.append(contentsOf: ["--system-prompt", prompt])
+        case .file(let path)?:
+            arguments.append(contentsOf: ["--system-prompt-file", path])
+        case .preset(let preset)?:
+            if let append = preset.append {
+                arguments.append(contentsOf: ["--append-system-prompt", append])
+            }
         }
         if let tools = options.tools {
             switch tools {
@@ -663,17 +694,22 @@ actor ClaudeAgentProcess {
                 arguments.append(contentsOf: ["--tools", "default"])
             }
         }
-        if !options.allowedTools.isEmpty {
-            arguments.append(contentsOf: ["--allowedTools", options.allowedTools.joined(separator: ",")])
-        }
-        if !options.disallowedTools.isEmpty {
-            arguments.append(contentsOf: ["--disallowedTools", options.disallowedTools.joined(separator: ",")])
+
+        let (allowedTools, settingSources) = try Self.applySkillsDefaults(options)
+        if !allowedTools.isEmpty {
+            arguments.append(contentsOf: ["--allowedTools", allowedTools.joined(separator: ",")])
         }
         if let maxTurns = options.maxTurns {
             arguments.append(contentsOf: ["--max-turns", String(maxTurns)])
         }
         if let maxBudgetUSD = options.maxBudgetUSD {
             arguments.append(contentsOf: ["--max-budget-usd", String(maxBudgetUSD)])
+        }
+        if !options.disallowedTools.isEmpty {
+            arguments.append(contentsOf: ["--disallowedTools", options.disallowedTools.joined(separator: ",")])
+        }
+        if let taskBudget = options.taskBudget {
+            arguments.append(contentsOf: ["--task-budget", String(taskBudget.total)])
         }
         if let model = options.model {
             arguments.append(contentsOf: ["--model", model])
@@ -695,8 +731,12 @@ actor ClaudeAgentProcess {
         if options.continueConversation {
             arguments.append("--continue")
         }
-        if let resume = options.resume {
-            arguments.append(contentsOf: ["--resume", resume])
+        // Equals form: a dash-leading value can never be parsed as a separate flag.
+        if let resume = options.resume, !resume.isEmpty {
+            arguments.append("--resume=\(resume)")
+        }
+        if let sessionID = options.sessionID, !sessionID.isEmpty {
+            arguments.append("--session-id=\(sessionID)")
         }
         if let settingsValue = try buildSettingsValue() {
             arguments.append(contentsOf: ["--settings", settingsValue])
@@ -710,22 +750,51 @@ actor ClaudeAgentProcess {
             let config = String(decoding: data, as: UTF8.self)
             arguments.append(contentsOf: ["--mcp-config", config])
         }
-        if let settingSources = options.settingSources {
-            arguments.append(contentsOf: ["--setting-sources", settingSources.map(\.rawValue).joined(separator: ",")])
-        } else {
-            arguments.append(contentsOf: ["--setting-sources", ""])
-        }
         if options.includePartialMessages {
             arguments.append("--include-partial-messages")
+        }
+        if options.includeHookEvents {
+            arguments.append("--include-hook-events")
+        }
+        if options.strictMCPConfig {
+            arguments.append("--strict-mcp-config")
         }
         if options.forkSession {
             arguments.append("--fork-session")
         }
+        if let resumeSessionAt = options.resumeSessionAt, !resumeSessionAt.isEmpty {
+            arguments.append("--resume-session-at=\(resumeSessionAt)")
+        }
+        // Forwarded even when empty so the CLI rejects a malformed guard
+        // instead of the SDK silently disarming it.
+        if let resumeDropsTurn = options.resumeDropsTurn {
+            arguments.append("--resume-drops-turn=\(resumeDropsTurn)")
+        }
+        if let settingSources {
+            arguments.append("--setting-sources=\(settingSources.map(\.rawValue).joined(separator: ","))")
+        }
         for plugin in options.plugins {
             arguments.append(contentsOf: ["--plugin-dir", plugin.path])
         }
-        if let resolvedMaxThinkingTokens = resolvedMaxThinkingTokens() {
-            arguments.append(contentsOf: ["--max-thinking-tokens", String(resolvedMaxThinkingTokens)])
+
+        for key in options.extraArguments.keys.sorted() {
+            guard let value = options.extraArguments[key] else { continue }
+            switch value {
+            case .flag:
+                arguments.append("--\(key)")
+            case .value(let string) where string.hasPrefix("-"):
+                // Equals form so a dash-leading value stays bound to its flag.
+                arguments.append("--\(key)=\(string)")
+            case .value(let string):
+                arguments.append(contentsOf: ["--\(key)", string])
+            }
+        }
+
+        // `thinking` takes precedence over the deprecated `maxThinkingTokens`.
+        if let thinking = options.thinking {
+            arguments.append(contentsOf: thinking.cliArguments)
+        } else if let maxThinkingTokens = options.maxThinkingTokens {
+            arguments.append(contentsOf: ["--max-thinking-tokens", String(maxThinkingTokens)])
         }
         if let effort = options.effort {
             arguments.append(contentsOf: ["--effort", effort.rawValue])
@@ -738,17 +807,74 @@ actor ClaudeAgentProcess {
             }
         }
 
-        for key in options.extraArguments.keys.sorted() {
-            guard let value = options.extraArguments[key] else { continue }
-            switch value {
-            case .flag:
-                arguments.append("--\(key)")
-            case .value(let string):
-                arguments.append(contentsOf: ["--\(key)", string])
+        return arguments
+    }
+
+    /// Effective `allowedTools` and `settingSources` after applying
+    /// ``ClaudeAgentOptions/skills``, mirroring upstream `_apply_skills_defaults`.
+    static func applySkillsDefaults(_ options: ClaudeAgentOptions) throws -> ([String], [SettingSource]?) {
+        var allowedTools = options.allowedTools
+        var settingSources = options.settingSources
+        guard let skills = options.skills else {
+            return (allowedTools, settingSources)
+        }
+        switch skills {
+        case .all:
+            if !allowedTools.contains("Skill") {
+                allowedTools.append("Skill")
+            }
+        case .list(let names):
+            for name in names {
+                try validateSkillName(name)
+                let rule = "Skill(\(name))"
+                if !allowedTools.contains(rule) {
+                    allowedTools.append(rule)
+                }
             }
         }
+        if settingSources == nil {
+            settingSources = [.user, .project]
+        }
+        return (allowedTools, settingSources)
+    }
 
-        return arguments
+    /// Rejects skill names that cannot be carried safely in a `Skill(name)`
+    /// rule or could never match a discovered skill.
+    static func validateSkillName(_ name: String) throws {
+        func invalid(_ reason: String) -> ClaudeAgentError {
+            .invalidMessage("Invalid skill name \"\(name)\": \(reason)")
+        }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            throw ClaudeAgentError.invalidMessage("Skill names must be non-empty strings")
+        }
+        if trimmed != name {
+            throw invalid("leading or trailing whitespace can never match")
+        }
+        let forbidden = name.unicodeScalars.contains { scalar in
+            "(),".unicodeScalars.contains(scalar)
+                || scalar.value <= 0x1F
+                || (0x7F...0x9F).contains(scalar.value)
+                || scalar.value == 0xFEFF
+        }
+        if forbidden {
+            throw invalid("parentheses, commas, control characters, and byte-order marks are not allowed")
+        }
+        if name == "*" {
+            throw invalid("use .all to enable every skill")
+        }
+        if name.hasSuffix(":*") || name.hasSuffix(" *") {
+            throw invalid("wildcard-suffix names are not allowed")
+        }
+        if name.hasPrefix("/") {
+            throw invalid("skill names may not start with '/'")
+        }
+        if name.contains("\\\\") {
+            throw invalid("consecutive backslashes are not allowed")
+        }
+        if name.hasSuffix("\\") {
+            throw invalid("names may not end with an unpaired backslash")
+        }
     }
 
     private func buildEnvironment() -> Environment {
@@ -765,8 +891,15 @@ actor ClaudeAgentProcess {
         if let cwd = options.cwd {
             updates["PWD"] = cwd
         }
+        // Keep SDK-spawned CLIs from thinking they run inside a Claude Code parent.
+        updates["CLAUDECODE"] = nil as String?
         for (key, value) in options.env {
             updates[Environment.Key(rawValue: key)!] = value
+        }
+        // A derived label from an outer SDK session names that session's app.
+        updates["CLAUDE_AGENT_SDK_DERIVED_CLIENT_APP"] = nil as String?
+        if let clientApp = options.clientApp {
+            updates["CLAUDE_AGENT_SDK_CLIENT_APP"] = clientApp
         }
         environment = environment.updating(updates)
         return environment
@@ -886,13 +1019,6 @@ actor ClaudeAgentProcess {
             throw ClaudeAgentError.invalidMessage("Failed to encode agents")
         }
         return dictionary
-    }
-
-    private func resolvedMaxThinkingTokens() -> Int? {
-        if let thinking = options.thinking {
-            return thinking.maxThinkingTokens
-        }
-        return options.maxThinkingTokens
     }
 
     private func buildPlatformOptions() throws -> PlatformOptions {

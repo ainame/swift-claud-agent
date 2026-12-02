@@ -5,6 +5,8 @@ public enum PermissionMode: String, Sendable, Codable, Equatable {
     case acceptEdits
     case plan
     case bypassPermissions
+    case dontAsk
+    case auto
 }
 
 public enum ExtraArgumentValue: Sendable, Equatable {
@@ -47,17 +49,49 @@ public struct SystemPromptPreset: Sendable, Codable, Equatable {
     public let type: String
     public let preset: String
     public let append: String?
+    /// Strip per-user dynamic sections (working directory, memory, git status)
+    /// so the prompt stays cacheable across users. Older CLIs ignore it.
+    public let excludeDynamicSections: Bool?
+    /// Whether the session keeps the system prompt recorded on its first
+    /// request. `nil` leaves the CLI default. Requires Claude Code 2.1.257+.
+    public let snapshot: Bool?
 
-    public init(append: String? = nil) {
+    public init(append: String? = nil, excludeDynamicSections: Bool? = nil, snapshot: Bool? = nil) {
         self.type = "preset"
         self.preset = "claude_code"
         self.append = append
+        self.excludeDynamicSections = excludeDynamicSections
+        self.snapshot = snapshot
     }
 }
 
 public enum SystemPromptConfiguration: Sendable, Equatable {
     case text(String)
     case preset(SystemPromptPreset)
+    /// A custom prompt that can also set `snapshot` (see ``SystemPromptPreset/snapshot``).
+    case custom(prompt: String, snapshot: Bool? = nil)
+    /// Read the system prompt from a file (`--system-prompt-file`).
+    case file(path: String)
+}
+
+/// Which skills to enable for the main session. Setting this adds the matching
+/// `Skill` rules to `allowedTools` and, when `settingSources` is unset,
+/// defaults it to `[.user, .project]` so installed skills are discovered.
+public enum SkillsConfiguration: Sendable, Equatable {
+    /// Enable every discovered skill.
+    case all
+    /// Enable only these skills (exact names, or `plugin:skill`). An empty
+    /// list suppresses every skill.
+    case list([String])
+}
+
+/// API-side task budget in tokens; the model is told its remaining budget.
+public struct TaskBudget: Sendable, Equatable {
+    public let total: Int
+
+    public init(total: Int) {
+        self.total = total
+    }
 }
 
 public struct ToolsPreset: Sendable, Codable, Equatable {
@@ -495,20 +529,56 @@ public struct SdkPluginConfig: Sendable, Codable, Equatable {
     }
 }
 
-public enum ThinkingConfig: Sendable, Equatable {
-    case adaptive
-    case enabled(budgetTokens: Int)
-    case disabled
+/// How thinking blocks are shown (`--thinking-display`).
+public enum ThinkingDisplay: String, Sendable, Equatable {
+    case summarized
+    case omitted
+}
 
-    var maxThinkingTokens: Int {
-        switch self {
+/// Extended thinking configuration. Use `.adaptive`, `.adaptive(display:)`,
+/// `.enabled(budgetTokens:display:)` or `.disabled`.
+public struct ThinkingConfig: Sendable, Equatable {
+    public enum Mode: Sendable, Equatable {
+        case adaptive
+        case enabled(budgetTokens: Int)
+        case disabled
+    }
+
+    public let mode: Mode
+    /// Ignored for `.disabled`.
+    public let display: ThinkingDisplay?
+
+    public init(mode: Mode, display: ThinkingDisplay? = nil) {
+        self.mode = mode
+        self.display = display
+    }
+
+    public static let adaptive = ThinkingConfig(mode: .adaptive)
+    public static let disabled = ThinkingConfig(mode: .disabled)
+
+    public static func adaptive(display: ThinkingDisplay?) -> ThinkingConfig {
+        ThinkingConfig(mode: .adaptive, display: display)
+    }
+
+    public static func enabled(budgetTokens: Int, display: ThinkingDisplay? = nil) -> ThinkingConfig {
+        ThinkingConfig(mode: .enabled(budgetTokens: budgetTokens), display: display)
+    }
+
+    /// CLI arguments for this configuration, matching the upstream mapping.
+    var cliArguments: [String] {
+        var arguments: [String]
+        switch mode {
         case .adaptive:
-            return 32_000
+            arguments = ["--thinking", "adaptive"]
         case .enabled(let budgetTokens):
-            return budgetTokens
+            arguments = ["--max-thinking-tokens", String(budgetTokens)]
         case .disabled:
-            return 0
+            return ["--thinking", "disabled"]
         }
+        if let display {
+            arguments.append(contentsOf: ["--thinking-display", display.rawValue])
+        }
+        return arguments
     }
 }
 
@@ -516,6 +586,7 @@ public enum EffortLevel: String, Sendable, Codable, Equatable {
     case low
     case medium
     case high
+    case xhigh
     case max
 }
 
@@ -700,6 +771,29 @@ public struct ClaudeAgentOptions: Sendable, Equatable {
     public var user: String?
     public var enableFileCheckpointing: Bool
     public var skipVersionCheck: Bool
+    /// Use only ``mcpServers``, ignoring every other MCP configuration (`--strict-mcp-config`).
+    public var strictMCPConfig: Bool
+    /// Use this session ID (a UUID) instead of a generated one. Not combinable
+    /// with `continueConversation` or `resume` unless `forkSession` is set.
+    public var sessionID: String?
+    /// Emit hook lifecycle events as ``Message/hookEvent(_:)``.
+    public var includeHookEvents: Bool
+    /// Forward subagent text and thinking blocks, not only tool blocks.
+    public var forwardSubagentText: Bool
+    /// Mark every outgoing user message `client_composed` so the CLI delivers
+    /// it as written (no `@path` expansion, no slash commands). Requires
+    /// Claude Code 2.1.248+.
+    public var verbatimPrompts: Bool
+    /// When resuming, load the conversation only up to this message UUID.
+    public var resumeSessionAt: String?
+    /// With `resumeSessionAt`: the user prompt UUID whose turn the truncation
+    /// discards; the CLI refuses the resume if anything else would be lost.
+    public var resumeDropsTurn: String?
+    public var skills: SkillsConfiguration?
+    public var taskBudget: TaskBudget?
+    /// App identifier sent on API requests (`CLAUDE_AGENT_SDK_CLIENT_APP`).
+    /// An empty string sends none.
+    public var clientApp: String?
 
     public init(
         tools: ToolsConfiguration? = nil,
@@ -739,8 +833,28 @@ public struct ClaudeAgentOptions: Sendable, Equatable {
         mcpServers: [String: MCPServerConfiguration] = [:],
         user: String? = nil,
         enableFileCheckpointing: Bool = false,
-        skipVersionCheck: Bool = false
+        skipVersionCheck: Bool = false,
+        strictMCPConfig: Bool = false,
+        sessionID: String? = nil,
+        includeHookEvents: Bool = false,
+        forwardSubagentText: Bool = false,
+        verbatimPrompts: Bool = false,
+        resumeSessionAt: String? = nil,
+        resumeDropsTurn: String? = nil,
+        skills: SkillsConfiguration? = nil,
+        taskBudget: TaskBudget? = nil,
+        clientApp: String? = nil
     ) {
+        self.strictMCPConfig = strictMCPConfig
+        self.sessionID = sessionID
+        self.includeHookEvents = includeHookEvents
+        self.forwardSubagentText = forwardSubagentText
+        self.verbatimPrompts = verbatimPrompts
+        self.resumeSessionAt = resumeSessionAt
+        self.resumeDropsTurn = resumeDropsTurn
+        self.skills = skills
+        self.taskBudget = taskBudget
+        self.clientApp = clientApp
         self.tools = tools
         self.cliPath = cliPath
         self.cwd = cwd
@@ -815,7 +929,17 @@ public struct ClaudeAgentOptions: Sendable, Equatable {
             lhs.mcpServers == rhs.mcpServers &&
             lhs.user == rhs.user &&
             lhs.enableFileCheckpointing == rhs.enableFileCheckpointing &&
-            lhs.skipVersionCheck == rhs.skipVersionCheck
+            lhs.skipVersionCheck == rhs.skipVersionCheck &&
+            lhs.strictMCPConfig == rhs.strictMCPConfig &&
+            lhs.sessionID == rhs.sessionID &&
+            lhs.includeHookEvents == rhs.includeHookEvents &&
+            lhs.forwardSubagentText == rhs.forwardSubagentText &&
+            lhs.verbatimPrompts == rhs.verbatimPrompts &&
+            lhs.resumeSessionAt == rhs.resumeSessionAt &&
+            lhs.resumeDropsTurn == rhs.resumeDropsTurn &&
+            lhs.skills == rhs.skills &&
+            lhs.taskBudget == rhs.taskBudget &&
+            lhs.clientApp == rhs.clientApp
     }
 }
 

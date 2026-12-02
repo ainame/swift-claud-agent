@@ -13,6 +13,10 @@ Vendored upstream: Claude Agent SDK for Python `v0.2.189` (`6c1b03f920981a5e93ef
 - `ResultMessage` details: `modelUsage` (`ModelUsage`), `permissionDenials`, `deferredToolUse` (`DeferredToolUse`), `errors`, `apiErrorStatus`, `uuid`, `terminalReason`, `origin`, `userMessageUUID(s)`.
 - `SystemMessage.initData` typed view (`SystemInitData`), `FastModeState`, `FastModeDisabledReason`, `TaskUpdatedStatus`, `terminalTaskStatuses`, and `JSONValue.intValue` / `stringArrayValue`.
 - `ClaudeAgentError.resultError(ResultMessage, TerminationStatus)`.
+- Options: `strictMCPConfig`, `sessionID`, `includeHookEvents`, `forwardSubagentText`, `verbatimPrompts`, `resumeSessionAt`, `resumeDropsTurn`, `skills` (`SkillsConfiguration`), `taskBudget` (`TaskBudget`), `clientApp`.
+- `SystemPromptConfiguration.custom(prompt:snapshot:)` and `.file(path:)`; `SystemPromptPreset` `excludeDynamicSections` and `snapshot`.
+- `ThinkingDisplay` and `ThinkingConfig.adaptive(display:)` / `.enabled(budgetTokens:display:)`; `PermissionMode.dontAsk` / `.auto`; `EffortLevel.xhigh`.
+- `ClaudeAgentClient.getContextUsage()` with `ContextUsageResponse` and `ContextUsageCategory`.
 - `ContentBlock.serverToolUse(ServerToolUseBlock)` and `ContentBlock.serverToolResult(ServerToolResultBlock)` for server-side tool calls such as `advisor` and `web_search`, with an extensible `ServerToolName`.
 
 ### Changed
@@ -21,6 +25,11 @@ Vendored upstream: Claude Agent SDK for Python `v0.2.189` (`6c1b03f920981a5e93ef
 - User messages now read only `text`, `tool_use` and `tool_result` blocks, matching the Python SDK; other block types there (including `thinking`) are skipped.
 - Breaking for exhaustive `switch` statements over `ContentBlock` and `Message`: handle the new cases or add `default`.
 - When the CLI exits non-zero right after an error result, the stream now throws `ClaudeAgentError.resultError` (carrying the result) instead of `.processExited`. Pending control requests fail with the same error.
+- `ThinkingConfig` is now a struct. `.adaptive`, `.disabled` and `.enabled(budgetTokens:)` still work as values, but `switch` statements over it must switch over `mode` instead. `.adaptive` now passes `--thinking adaptive` and `.disabled` passes `--thinking disabled`, matching the Python SDK, instead of `--max-thinking-tokens`.
+- `--setting-sources` is no longer passed when `settingSources` is `nil`, so the CLI applies its default setting sources, matching the Python SDK. Pass `settingSources: []` to load none.
+- `resume`, `sessionID`, `resumeSessionAt`, `resumeDropsTurn` and dash-leading `extraArguments` values are passed as `--flag=value` so they can never be parsed as separate flags.
+- `CLAUDECODE` is removed from the CLI's environment.
+- Exhaustive `switch` statements over `PermissionMode`, `EffortLevel` and `SystemPromptConfiguration` must handle the new cases.
 - Unknown top-level message types are skipped, as before; `rate_limit_event` and `conversation_reset` are no longer dropped.
 
 ### Maintenance

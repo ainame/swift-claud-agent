@@ -55,6 +55,7 @@ ALIASES: dict[str, list[str]] = {
     "SystemInitPluginError": ["PluginError"],
     "ResultError": ["resultError"],
     "TERMINAL_TASK_STATUSES": ["terminalTaskStatuses"],
+    "strict_mcp_config": ["strictMCPConfig"],
 }
 
 
