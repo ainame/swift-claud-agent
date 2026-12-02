@@ -99,6 +99,9 @@ actor ClaudeAgentProcess {
     private let stderr: StderrBuffer
 
     private var task: Task<Void, Error>?
+    /// Set while `start()` is suspended before `task` exists, so a concurrent
+    /// call (actor reentrancy) cannot launch a second CLI.
+    private var isStarting = false
     private var requestCounter = 0
     private var hookCallbacks: [String: HookCallback] = [:]
     private var pendingControlResponses: [String: CheckedContinuation<[String: JSONValue], Error>] = [:]
@@ -128,7 +131,9 @@ actor ClaudeAgentProcess {
     }
 
     func start() async throws {
-        guard task == nil else { return }
+        guard task == nil, !isStarting else { return }
+        isStarting = true
+        defer { isStarting = false }
 
         if !options.skipVersionCheck {
             try await validateVersionIfNeeded()
@@ -140,6 +145,11 @@ actor ClaudeAgentProcess {
         try validateSessionStoreOptions(options)
         // Load a store-backed resume into a temporary config dir before spawning.
         let materialized = try await materializeResumeSession(options)
+        // Until the subprocess task owns the temp dir, remove it on any early failure.
+        var materializedHandedOff = false
+        defer {
+            if !materializedHandedOff { materialized?.cleanup() }
+        }
         if let materialized {
             options.env["CLAUDE_CONFIG_DIR"] = materialized.configDirectory.path
             options.resume = materialized.resumeSessionID
@@ -170,52 +180,60 @@ actor ClaudeAgentProcess {
         let lineSeparator = SubprocessOutputSequence.StringSequence<UTF8>.Separator.unicodeScalarSequence(["\n"])
         let stdoutBuffering: SubprocessOutputSequence.StringSequence<UTF8>.BufferingPolicy = options.maxBufferSize.map { .maxLineLength($0) } ?? .unbounded
 
+        materializedHandedOff = true
         task = Task {
             defer { materialized?.cleanup() }
-            let result = try await Subprocess.run(
-                executable,
-                arguments: Arguments(arguments),
-                environment: environment,
-                workingDirectory: workingDirectory,
-                platformOptions: platformOptions,
-                input: .inputWriter,
-                output: .sequence,
-                error: .sequence
-            ) { execution in
-                let standardInput = execution.standardInputWriter
-                let standardOutput = execution.standardOutput
-                let standardError = execution.standardError
-                try await withThrowingTaskGroup(of: Void.self) { group in
-                    group.addTask {
-                        for await command in inputStream {
-                            switch command {
-                            case .write(let line):
-                                _ = try await standardInput.write(Array(line.utf8))
-                            case .finish:
-                                try await standardInput.finish()
-                                return
+            let result: ExecutionResult<Void, SequenceOutput, SequenceOutput>
+            do {
+                result = try await Subprocess.run(
+                    executable,
+                    arguments: Arguments(arguments),
+                    environment: environment,
+                    workingDirectory: workingDirectory,
+                    platformOptions: platformOptions,
+                    input: .inputWriter,
+                    output: .sequence,
+                    error: .sequence
+                ) { execution in
+                    let standardInput = execution.standardInputWriter
+                    let standardOutput = execution.standardOutput
+                    let standardError = execution.standardError
+                    try await withThrowingTaskGroup(of: Void.self) { group in
+                        group.addTask {
+                            for await command in inputStream {
+                                switch command {
+                                case .write(let line):
+                                    _ = try await standardInput.write(Array(line.utf8))
+                                case .finish:
+                                    try await standardInput.finish()
+                                    return
+                                }
+                            }
+                            try await standardInput.finish()
+                        }
+
+                        group.addTask {
+                            for try await line in standardOutput.strings(separatedBy: lineSeparator, bufferingPolicy: stdoutBuffering) {
+                                try await self.handleOutputLine(line)
+                            }
+                            // stdout closed: the CLI is exiting, so stop waiting for
+                            // input that can no longer be delivered.
+                            await self.input.finish()
+                        }
+
+                        group.addTask {
+                            for try await line in standardError.strings(separatedBy: lineSeparator, bufferingPolicy: .unbounded) {
+                                await stderrBuffer.append(line)
                             }
                         }
-                        try await standardInput.finish()
-                    }
 
-                    group.addTask {
-                        for try await line in standardOutput.strings(separatedBy: lineSeparator, bufferingPolicy: stdoutBuffering) {
-                            try await self.handleOutputLine(line)
-                        }
-                        // stdout closed: the CLI is exiting, so stop waiting for
-                        // input that can no longer be delivered.
-                        await self.input.finish()
+                        try await group.waitForAll()
                     }
-
-                    group.addTask {
-                        for try await line in standardError.strings(separatedBy: lineSeparator, bufferingPolicy: .unbounded) {
-                            await stderrBuffer.append(line)
-                        }
-                    }
-
-                    try await group.waitForAll()
                 }
+            } catch {
+                // Entries mirrored before a failure are still delivered.
+                await mirrorBatcher?.flush()
+                throw error
             }
 
             // Deliver any mirrored entries still buffered before the stream ends.

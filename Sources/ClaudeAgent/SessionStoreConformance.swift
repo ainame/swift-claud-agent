@@ -44,9 +44,10 @@ public enum SessionStoreConformance {
         let mainSubkeys = SessionListSubkeysKey(projectKey: "proj", sessionID: "sess")
 
         let probe = try await makeStore()
-        let probeSessions = try await probe.listSessions(projectKey: "probe")
-        let probeSummaries = try await probe.listSessionSummaries(projectKey: "probe")
-        let probeSubkeys = try await probe.listSubkeys(SessionListSubkeysKey(projectKey: "probe", sessionID: "probe"))
+        // Skipped methods are never called, even to probe for support.
+        let probeSessions = skipOptional.contains(.listSessions) ? nil : try await probe.listSessions(projectKey: "probe")
+        let probeSummaries = skipOptional.contains(.listSessionSummaries) ? nil : try await probe.listSessionSummaries(projectKey: "probe")
+        let probeSubkeys = skipOptional.contains(.listSubkeys) ? nil : try await probe.listSubkeys(SessionListSubkeysKey(projectKey: "probe", sessionID: "probe"))
         let hasListSessions = !skipOptional.contains(.listSessions) && probeSessions != nil
         let hasListSummaries = !skipOptional.contains(.listSessionSummaries) && probeSummaries != nil
         let hasDelete = !skipOptional.contains(.delete)
