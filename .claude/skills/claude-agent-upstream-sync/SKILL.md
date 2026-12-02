@@ -29,8 +29,10 @@ Sync this Swift port against the OSS Claude Agent SDK for Python, then update co
    - `python3 Scripts/audit_python_surface.py --ref <target-tag> > <scratchpad>/audit.md` (add `--missing-only` for a short list). Compare it with the previous basis (`--ref <old-tag>`) and with the backlog in `UPSTREAM.md`.
    - Review what the script cannot see: `git -C vendor/claude-agent-sdk-python diff <old>..<new> -- src tests examples CHANGELOG.md`, including control-protocol handling in `_internal/query.py`, CLI argument building in `_internal/transport/subprocess_cli.py`, message parsing, session helpers and new modules.
    - A name match from the script is a review candidate, not proof of parity; a miss may be an intentional Swift rename. Classify every reviewed item in `UPSTREAM.md` as implemented, intentionally unsupported (with reason), or deferred. Carry deferred items forward until verified.
+   - Track each deferred feature gap as a GitHub issue labeled `upstream-parity` (English title and body: upstream version, upstream files, current Swift state, expected behavior). Before filing, check `gh issue list --repo ainame/swift-claud-agent --label upstream-parity --state all` to avoid duplicates; update an existing issue instead.
    - Optionally confirm wire shapes in the TypeScript type definitions (see the reference file) and note TypeScript-only candidates.
 4. **Choose the PR scope.**
+   - Candidates are new upstream changes plus the open `upstream-parity` issues (`gh issue list --repo ainame/swift-claud-agent --label upstream-parity --state open`) and any deferred `UPSTREAM.md` rows without an issue yet.
    - Small release delta: port the whole delta in one PR.
    - Large backlog (many releases behind): move the pin to the latest stable tag, record the backlog in `UPSTREAM.md`, and port it in a series of cohesive PRs ranked by user impact and effort. Prefer runtime correctness (message parsing that would otherwise fail, control-protocol requests the CLI now sends, CLI flags) before new convenience APIs.
    - Follow [gap closure and PR reporting](references/gap-closure-and-pr-report.md) for ranking, optional second-agent support and the PR body.
@@ -48,6 +50,7 @@ Sync this Swift port against the OSS Claude Agent SDK for Python, then update co
 7. **Verify.** Run `swift test` (and `swift build` for substantial work). Build `Demo` when the public API changes. Report pending or unavailable checks honestly.
 8. **Ship.**
    - Commit each meaningful change. Push the branch and open a PR whenever the run changed the repository, including metadata-only and workflow-only changes.
+   - In the PR body, write `Closes #<n>` for each `upstream-parity` issue the PR fully resolves, and `Part of #<n>` for partial progress (comment on the issue with what remains).
    - If push or PR creation is blocked, keep the local commits and report the exact blocker.
    - Release versions match the vendored upstream release: syncing to `v0.2.189` ships as `0.2.189` (tag without `v`). When a release spans several sync PRs, release once after the last one merges.
    - After the sync PRs merge, release with the repository skill `claude-agent-release`, which runs the feature parity check first and then tags `main`. Never tag a topic branch or a pre-merge commit.

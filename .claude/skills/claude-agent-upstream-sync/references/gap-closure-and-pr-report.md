@@ -4,7 +4,7 @@ Apply this before finalizing every PR created or updated by the sync skill, incl
 
 ## Choose a reviewable gap
 
-1. Compare the fresh audit with the backlog in `UPSTREAM.md`. Old gaps count as well as new ones.
+1. Compare the fresh audit with the open `upstream-parity` issues and the backlog in `UPSTREAM.md`. Old gaps count as well as new ones; file an issue for any deferred gap that has none.
 2. Rank candidates by user impact and effort (1-10 estimates are enough). Prefer, in order:
    - decoding failures or dropped data for messages the current CLI emits
    - control-protocol requests the CLI sends that Swift cannot answer
@@ -41,7 +41,9 @@ Upstream: <release link> (<commit link, short SHA>) · Python SDK parity.
 - TypeScript types: <package version consulted and what it confirmed; omit if unused.>
 
 ## Remaining
-- <Top 1-2 residual gaps; link UPSTREAM.md for the full backlog.>
+- <Top 1-2 residual gaps with their issue links; link UPSTREAM.md for the full backlog.>
+
+Closes #<n> <!-- one line per upstream-parity issue fully resolved; use "Part of #<n>" otherwise -->
 ```
 
 - Simple PRs: about 60-120 words; larger syncs: 150-250 words, excluding URLs.

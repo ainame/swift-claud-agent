@@ -38,6 +38,7 @@ These instructions apply to the entire repository.
 - The TypeScript SDK (`@anthropic-ai/claude-agent-sdk`) is proprietary. Its published type definitions may be read outside the repository to confirm wire shapes; never vendor, commit or copy its code or comments.
 - Resolve the latest stable release from a live source (`gh release list`) before trusting local tags. Never move the submodule pin backwards.
 - Run `python3 Scripts/audit_python_surface.py --ref <tag>` and classify every reported item in `UPSTREAM.md` as implemented, intentionally unsupported, or deferred.
+- Track deferred feature gaps as GitHub issues labeled `upstream-parity`, and reference them from sync PRs (`Closes #<n>` / `Part of #<n>`).
 - `UPSTREAM.md` is the canonical record of the vendored pin, verified parity baseline, backlog and intentional deviations. When the pin or baseline changes, update `UPSTREAM.md`, `README.md` and `CHANGELOG.md` together. Change `NOTICE` only when attribution requirements change.
 
 ## Versioning
