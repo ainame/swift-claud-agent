@@ -99,6 +99,10 @@ actor ClaudeAgentProcess {
     private var firstResultSeen = false
     private var firstResultWaiters: [CheckedContinuation<Void, Never>] = []
     private var initializationResult: ServerInfo?
+    /// The latest result when it reported `is_error`; cleared once the
+    /// conversation moves on. Used to turn the CLI's deliberate non-zero exit
+    /// after an error result into ``ClaudeAgentError/resultError(_:_:)``.
+    private var lastErrorResult: ResultMessage?
 
     init(options: ClaudeAgentOptions, relay: MessageRelay) {
         self.options = options
@@ -163,17 +167,19 @@ actor ClaudeAgentProcess {
                 }
             }
 
-            self.failPendingRequestsIfNeeded(nil)
-
             if result.terminationStatus.isSuccess {
+                self.failPendingRequestsIfNeeded(nil)
                 await self.relay.finish()
             } else {
-                await self.relay.finish(
-                    throwing: ClaudeAgentError.processExited(
-                        result.terminationStatus,
-                        await stderrBuffer.combined()
-                    )
-                )
+                let error: ClaudeAgentError
+                if let errorResult = self.lastErrorResult {
+                    // stderr is not carried over: the result already holds the real cause.
+                    error = .resultError(errorResult, result.terminationStatus)
+                } else {
+                    error = .processExited(result.terminationStatus, await stderrBuffer.combined())
+                }
+                self.failPendingRequestsIfNeeded(error)
+                await self.relay.finish(throwing: error)
             }
         }
 
@@ -310,9 +316,18 @@ actor ClaudeAgentProcess {
         case "result":
             markFirstResult()
             if let message = try MessageParser.parse(line: line) {
+                if case let .result(result) = message {
+                    lastErrorResult = result.isError ? result : nil
+                }
                 await relay.yield(message)
             }
         default:
+            // Any other conversation message means a later crash is not the
+            // expected exit after an error result. `session_state_changed` is
+            // only a state marker and does not count.
+            if !(type == "system" && json["subtype"]?.stringValue == "session_state_changed") {
+                lastErrorResult = nil
+            }
             if let message = try MessageParser.parse(line: line) {
                 await relay.yield(message)
             }

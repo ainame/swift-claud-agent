@@ -50,6 +50,11 @@ ALIASES: dict[str, list[str]] = {
     "ThinkingConfigAdaptive": ["ThinkingConfig"],
     "ThinkingConfigEnabled": ["ThinkingConfig"],
     "ThinkingConfigDisabled": ["ThinkingConfig"],
+    "SystemInitMcpServer": ["MCPServer"],
+    "SystemInitPlugin": ["SystemInitData"],
+    "SystemInitPluginError": ["PluginError"],
+    "ResultError": ["resultError"],
+    "TERMINAL_TASK_STATUSES": ["terminalTaskStatuses"],
 }
 
 

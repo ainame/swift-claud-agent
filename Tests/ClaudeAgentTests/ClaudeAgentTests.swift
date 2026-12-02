@@ -756,7 +756,7 @@ private func simpleHash(_ value: String) -> String {
     return String(abs(Int(hash)), radix: 36)
 }
 
-private func mockClaudeCLIPath() -> String? {
+func mockClaudeCLIPath() -> String? {
     let sourceRelativePath = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent()
         .appendingPathComponent("Fixtures")
