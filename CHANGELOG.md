@@ -52,6 +52,8 @@ Vendored upstream: Claude Agent SDK for Python `v0.2.189` (`6c1b03f920981a5e93ef
 
 - In-process SDK MCP tools now report errors with MCP's `isError` key (was `is_error`, which the CLI ignored). Unknown tools and handler failures return `isError` results instead of protocol errors, and result content is converted like upstream: `resource_link` and text resources become text, binary resources and unknown blocks are dropped.
 
+- `getSessionMessages` now returns every call and result of a turn with parallel tool calls. The CLI links only one of the sibling entries into the `parentUuid` chain, and the rest are now re-inserted as upstream does. The newest main-thread leaf is chosen by file position, and non-message terminals are skipped.
+
 ### Maintenance
 
 - `Scripts/audit_python_surface.py` now checks functions against Swift `func` declarations, compares upstream dataclass and TypedDict fields with the matching Swift types, and checks `Literal` values such as `PermissionMode` and `EffortLevel`.
