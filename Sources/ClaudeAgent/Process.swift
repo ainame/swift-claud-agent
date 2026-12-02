@@ -733,6 +733,35 @@ actor ClaudeAgentProcess {
         return ["mcp_response": response]
     }
 
+    static func toolErrorResult(_ message: String) -> [String: Any] {
+        ["content": [["type": "text", "text": message]], "isError": true]
+    }
+
+    /// Maps tool result content to what the CLI renders: text and image pass
+    /// through, resource links and text resources become text, and binary
+    /// resources or unknown blocks are dropped.
+    static func convertToolContent(_ items: [JSONValue]) -> [Any] {
+        items.compactMap { item -> Any? in
+            guard let object = item.objectValue else { return nil }
+            switch object["type"]?.stringValue {
+            case "text":
+                guard let text = object["text"]?.stringValue else { return nil }
+                return ["type": "text", "text": text]
+            case "image":
+                guard let data = object["data"]?.stringValue, let mimeType = object["mimeType"]?.stringValue else { return nil }
+                return ["type": "image", "data": data, "mimeType": mimeType]
+            case "resource_link":
+                let parts = ["name", "uri", "description"].compactMap { object[$0]?.stringValue }.filter { !$0.isEmpty }
+                return ["type": "text", "text": parts.isEmpty ? "Resource link" : parts.joined(separator: "\n")]
+            case "resource":
+                guard let text = object["resource"]?.objectValue?["text"]?.stringValue else { return nil }
+                return ["type": "text", "text": text]
+            default:
+                return nil
+            }
+        }
+    }
+
     private func handleSDKMCPRequest(serverName: String, message: [String: JSONValue]) async throws -> [String: Any] {
         guard let server = sdkServers[serverName] else {
             return [
@@ -776,6 +805,11 @@ actor ClaudeAgentProcess {
                        let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                         result["annotations"] = object
                     }
+                    // MCP clients drop annotation fields they do not know, so
+                    // client-specific hints travel in `_meta`.
+                    if let maxResultSizeChars = annotations.maxResultSizeChars {
+                        result["_meta"] = ["anthropic/maxResultSizeChars": maxResultSizeChars]
+                    }
                 }
                 return result
             }
@@ -785,26 +819,22 @@ actor ClaudeAgentProcess {
                 "result": ["tools": tools],
             ]
         case "tools/call":
-            guard
-                let name = params["name"]?.stringValue,
-                let tool = server.tools.first(where: { $0.name == name })
-            else {
-                return [
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "error": [
-                        "code": -32601,
-                        "message": "Tool not found",
-                    ],
-                ]
-            }
-            let arguments = params["arguments"]?.objectValue ?? [:]
-            let toolResult = try await tool.handler(arguments)
-            var result: [String: Any] = [
-                "content": toolResult.content.map(\.foundationValue),
-            ]
-            if toolResult.isError {
-                result["is_error"] = true
+            // Unknown tools and handler failures come back as `isError` results
+            // the model can read, never as protocol errors (like upstream).
+            let name = params["name"]?.stringValue ?? ""
+            let result: [String: Any]
+            if let tool = server.tools.first(where: { $0.name == name }) {
+                do {
+                    let toolResult = try await tool.handler(params["arguments"]?.objectValue ?? [:])
+                    result = [
+                        "content": Self.convertToolContent(toolResult.content),
+                        "isError": toolResult.isError,
+                    ]
+                } catch {
+                    result = Self.toolErrorResult(error.localizedDescription)
+                }
+            } else {
+                result = Self.toolErrorResult("Tool '\(name)' not found")
             }
             return [
                 "jsonrpc": "2.0",
