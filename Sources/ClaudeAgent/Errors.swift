@@ -12,6 +12,9 @@ public enum ClaudeAgentError: Error, LocalizedError, Sendable {
     /// and `apiErrorStatus` to decide how to react.
     case resultError(ResultMessage, TerminationStatus)
     case processNotRunning
+    /// The CLI connection cannot provide what the options require (for example
+    /// a hook set to block on failure that the CLI would not honor).
+    case connectionFailed(String)
 
     public var errorDescription: String? {
         switch self {
@@ -32,6 +35,8 @@ public enum ClaudeAgentError: Error, LocalizedError, Sendable {
             return "Claude Code returned an error result: \(Self.errorResultText(result))"
         case .processNotRunning:
             return "Claude CLI process is not running"
+        case .connectionFailed(let reason):
+            return reason
         }
     }
 

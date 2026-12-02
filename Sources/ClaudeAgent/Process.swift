@@ -306,6 +306,7 @@ actor ClaudeAgentProcess {
         hookCallbacks.removeAll()
 
         var hooksConfig: [String: Any] = [:]
+        var blocksOnFailure = false
         if !options.hooks.isEmpty {
             for event in HookEvent.allCases {
                 guard let matchers = options.hooks[event], !matchers.isEmpty else { continue }
@@ -325,6 +326,10 @@ actor ClaudeAgentProcess {
                     }
                     if let timeout = matcher.timeout {
                         entry["timeout"] = timeout
+                    }
+                    if let onFailure = matcher.onFailure {
+                        entry["onFailure"] = onFailure.rawValue
+                        blocksOnFailure = blocksOnFailure || onFailure != .continue
                     }
                     encodedMatchers.append(entry)
                 }
@@ -360,6 +365,21 @@ actor ClaudeAgentProcess {
             request["forwardSubagentText"] = true
         }
         let response = try await sendControlRequest(request)
+        // A hook set to fail closed must not silently fail open: a CLI that does
+        // not honor onFailure drops it, and an already-running session ignores
+        // the hooks entirely.
+        if blocksOnFailure {
+            if response["hook_on_failure_supported"]?.boolValue != true {
+                throw ClaudeAgentError.connectionFailed(
+                    "The process answering initialize does not honor onFailure on hook matchers, so a hook that fails would not block. Update Claude Code, or remove onFailure: .block from your hooks."
+                )
+            }
+            if response["hooks_applied"]?.boolValue == false {
+                throw ClaudeAgentError.connectionFailed(
+                    "This session was already running and did not register your hooks, so a hook set to onFailure: .block would never run. Start a new session, or remove onFailure: .block from your hooks."
+                )
+            }
+        }
         initializationResult = ServerInfo(
             commands: response["commands"]?.arrayValue ?? [],
             outputStyle: response["output_style"]?.stringValue
@@ -642,7 +662,17 @@ actor ClaudeAgentProcess {
         }
 
         let suggestions = try request["permission_suggestions"]?.arrayValue?.map(PermissionUpdate.init(jsonValue:)) ?? []
-        let context = ToolPermissionContext(signal: nil, suggestions: suggestions)
+        let context = ToolPermissionContext(
+            signal: nil,
+            suggestions: suggestions,
+            toolUseID: request["tool_use_id"]?.stringValue,
+            agentID: request["agent_id"]?.stringValue,
+            blockedPath: request["blocked_path"]?.stringValue,
+            decisionReason: request["decision_reason"]?.stringValue,
+            title: request["title"]?.stringValue,
+            displayName: request["display_name"]?.stringValue,
+            description: request["description"]?.stringValue
+        )
         let result = try await callback(toolName, input, context)
         switch result {
         case .allow(let updatedInput, let updatedPermissions):

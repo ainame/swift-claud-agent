@@ -49,7 +49,7 @@ Ranked by user impact (I) and effort (E), 1-10. Items are **deferred** until a s
 | 8 | Typed hook payloads | `*HookInput`, `*HookSpecificOutput`, `HookJSONOutput`, `HookEffort`, `BackgroundTaskSummary`, `SessionCronSummary` and new hook outputs (model switch, elicitation, cwd/file change, worktree, message display, post-tool batch, permission denied) | 5 / 6 | Swift keeps `HookInput` as JSON (intentional); decide whether to add typed accessors. |
 | 9 | Session store | `SessionStore`, `InMemorySessionStore`, `SessionStoreEntry`, `SessionKey`, `session_store`, `session_store_flush`, `--session-mirror`, `*_from_store`, `*_via_store`, `import_session_to_store`, `project_key_for_directory`, `fold_session_summary`, `MirrorErrorMessage`, `testing.session_store_conformance` | 4 / 9 | Large subsystem (transcript mirroring, batching, resume from store). Design a Swift protocol before porting. |
 | 10 | Transport abstraction | `Transport`, `McpSdkServerConfig` | 3 / 6 | Swift intentionally exposes only the subprocess transport (see deviations). Revisit only on request. |
-| 11 | Errors | `CLIConnectionError` | 3 / 2 | Map to an existing or new `ClaudeAgentError` case. |
+| 11 | Errors | `CLIConnectionError` | 3 / 2 | **Implemented** (2026-12-02): `ClaudeAgentError.connectionFailed`, thrown when a blocking hook cannot be honored. |
 
 ### Known issues found during review
 

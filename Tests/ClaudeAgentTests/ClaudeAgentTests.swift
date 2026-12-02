@@ -124,6 +124,13 @@ func canUseToolCallbacksAreInvokedThroughControlProtocol() async throws {
             await tracker.setToolName(toolName)
             await tracker.setHookInput(input)
             await tracker.setSuggestionCount(context.suggestions.count)
+            #expect(context.toolUseID == "toolu_mock_1")
+            #expect(context.agentID == "agent-7")
+            #expect(context.blockedPath == "/etc/hosts")
+            #expect(context.decisionReason == "Hook asked")
+            #expect(context.title == "Claude wants to run echo test")
+            #expect(context.displayName == "Run command")
+            #expect(context.description == "Runs a shell command")
             return .allow(updatedInput: input, updatedPermissions: nil)
         },
         skipVersionCheck: true

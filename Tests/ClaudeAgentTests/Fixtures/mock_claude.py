@@ -84,6 +84,13 @@ def main():
                         "tool_name": "Bash",
                         "input": {"command": "echo test"},
                         "permission_suggestions": [{"type": "setMode", "mode": "acceptEdits"}],
+                        "tool_use_id": "toolu_mock_1",
+                        "agent_id": "agent-7",
+                        "blocked_path": "/etc/hosts",
+                        "decision_reason": "Hook asked",
+                        "title": "Claude wants to run echo test",
+                        "display_name": "Run command",
+                        "description": "Runs a shell command",
                     },
                 }
             )
@@ -272,7 +279,19 @@ def main():
                 emit(
                     make_success_response(
                         payload["request_id"],
-                        {"commands": [], "output_style": "default"},
+                        dict(
+                            {"commands": [], "output_style": "default"},
+                            **(
+                                {"hook_on_failure_supported": True}
+                                if os.environ.get("MOCK_HOOK_ON_FAILURE") in ("supported", "not_applied")
+                                else {}
+                            ),
+                            **(
+                                {"hooks_applied": False}
+                                if os.environ.get("MOCK_HOOK_ON_FAILURE") == "not_applied"
+                                else {}
+                            ),
+                        ),
                     )
                 )
             elif subtype == "get_context_usage":
