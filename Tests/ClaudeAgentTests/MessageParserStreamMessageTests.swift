@@ -99,6 +99,26 @@ struct MessageParserStreamMessageTests {
     }
 
     @Test
+    func hookEventNameSkipsEmptyValues() throws {
+        let message = try parse(#"{"type":"system","subtype":"hook_response","hook_event":"","hook_name":"Stop"}"#)
+        guard case let .hookEvent(event) = message else {
+            Issue.record("Expected hook event, got \(message)")
+            return
+        }
+        #expect(event.hookEventName == "Stop")
+    }
+
+    @Test
+    func emptyDeferredToolUseIsAbsent() throws {
+        let message = try parse(#"{"type":"result","subtype":"success","duration_ms":1,"duration_api_ms":1,"is_error":false,"num_turns":1,"session_id":"s","deferred_tool_use":{}}"#)
+        guard case let .result(result) = message else {
+            Issue.record("Expected result, got \(message)")
+            return
+        }
+        #expect(result.deferredToolUse == nil)
+    }
+
+    @Test
     func skipsUnknownTopLevelTypes() throws {
         #expect(try MessageParser.parse(line: #"{"type":"brand_new_message","x":1}"#) == nil)
     }

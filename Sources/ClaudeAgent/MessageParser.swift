@@ -106,10 +106,11 @@ enum MessageParser {
 
         switch system.subtype {
         case "hook_started", "hook_response":
-            let hookEventName = json["hook_event"]?.stringValue
-                ?? json["hook_name"]?.stringValue
-                ?? json["hook_event_name"]?.stringValue
-                ?? ""
+            // Like upstream's `or` chain, empty strings fall through.
+            let hookEventName = ["hook_event", "hook_name", "hook_event_name"]
+                .lazy
+                .compactMap { json[$0]?.stringValue }
+                .first { !$0.isEmpty } ?? ""
             return .hookEvent(
                 HookEventMessage(
                     subtype: system.subtype,
@@ -273,7 +274,8 @@ enum MessageParser {
     }
 
     private static func parseDeferredToolUse(_ value: JSONValue?) throws -> DeferredToolUse? {
-        guard let value, value != .null else { return nil }
+        // An absent, null or empty object means no deferred tool use (upstream checks truthiness).
+        guard let value, value != .null, value != .object([:]) else { return nil }
         guard
             let object = value.objectValue,
             let id = object["id"]?.stringValue,
