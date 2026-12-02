@@ -110,6 +110,6 @@ Clone with `--recurse-submodules` to get the vendored upstream SDK under `vendor
 
 ## Compatibility and license
 
-The API is under active development and may change between releases. Version 0.2.189 tracks the Claude Agent SDK for Python v0.2.189. See the [changelog](CHANGELOG.md) for changes and the [upstream reference](UPSTREAM.md) for parity coverage and intentional differences. Windows is currently unsupported.
+The API is under active development and may change between releases. Version 0.2.189 tracks Claude Agent SDK for Python `v0.2.189` (commit `6c1b03f`). See the [changelog](CHANGELOG.md) for changes and the [upstream reference](UPSTREAM.md) for parity coverage and intentional differences. Windows is currently unsupported.
 
 This project is a Swift port of [anthropics/claude-agent-sdk-python](https://github.com/anthropics/claude-agent-sdk-python), distributed under the [MIT License](LICENSE). See [NOTICE](NOTICE) for attribution.
