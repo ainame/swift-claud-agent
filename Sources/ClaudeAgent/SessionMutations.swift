@@ -71,12 +71,49 @@ func forkSessionImpl(
     }
     let text = String(decoding: data, as: UTF8.self)
 
+    var entries: [[String: Any]] = []
+    for rawLine in text.split(separator: "\n") {
+        if let object = try? JSONSerialization.jsonObject(with: Data(rawLine.utf8)) as? [String: Any] {
+            entries.append(object)
+        }
+    }
+    let (forkedSessionID, lines) = try buildForkLines(
+        entries: entries,
+        sessionID: sessionID,
+        upToMessageID: upToMessageID,
+        title: title,
+        deriveTitle: {
+            let sourceLines = text.split(separator: "\n", omittingEmptySubsequences: false)
+            return [
+                extractLastJSONStringField(from: text, key: "customTitle"),
+                extractLastJSONStringField(from: text, key: "aiTitle"),
+                extractFirstPrompt(from: sourceLines),
+            ].compactMap { $0 }.first { !$0.isEmpty }
+        }
+    )
+
+    let forkURL = source.deletingLastPathComponent().appendingPathComponent("\(forkedSessionID).jsonl")
+    let payload = Data((lines.joined(separator: "\n") + "\n").utf8)
+    // Owner-only permissions, like upstream; the new UUID makes the name unique.
+    guard FileManager.default.createFile(atPath: forkURL.path, contents: payload, attributes: [.posixPermissions: 0o600]) else {
+        throw ClaudeAgentError.invalidArgument("Could not write forked session at \(forkURL.path)")
+    }
+    return ForkSessionResult(sessionID: forkedSessionID)
+}
+
+/// Builds the JSONL lines of a fork from the source session's parsed entries
+/// (upstream `_build_fork_lines`). Shared by the disk and store-backed forks.
+func buildForkLines(
+    entries: [[String: Any]],
+    sessionID: String,
+    upToMessageID: String?,
+    title: String?,
+    deriveTitle: () -> String?
+) throws -> (sessionID: String, lines: [String]) {
     var transcript: [[String: Any]] = []
     var contentReplacements: [Any] = []
-    for rawLine in text.split(separator: "\n") {
-        guard let object = try? JSONSerialization.jsonObject(with: Data(rawLine.utf8)) as? [String: Any],
-              let type = object["type"] as? String
-        else { continue }
+    for object in entries {
+        guard let type = object["type"] as? String else { continue }
         if forkTranscriptTypes.contains(type), object["uuid"] is String {
             transcript.append(object)
         } else if type == "content-replacement",
@@ -154,25 +191,13 @@ func forkSessionImpl(
 
     var forkTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
     if forkTitle?.isEmpty ?? true {
-        let sourceLines = text.split(separator: "\n", omittingEmptySubsequences: false)
-        let derived = [
-            extractLastJSONStringField(from: text, key: "customTitle"),
-            extractLastJSONStringField(from: text, key: "aiTitle"),
-            extractFirstPrompt(from: sourceLines),
-        ].compactMap { $0 }.first { !$0.isEmpty }
-        forkTitle = "\(derived ?? "Forked session") (fork)"
+        forkTitle = "\(deriveTitle() ?? "Forked session") (fork)"
     }
     lines.append(
         "{\"type\":\"custom-title\",\"sessionId\":\(try jsonStringLiteral(forkedSessionID)),\"customTitle\":\(try jsonStringLiteral(forkTitle!)),\"uuid\":\(try jsonStringLiteral(UUID().uuidString.lowercased())),\"timestamp\":\(try jsonStringLiteral(now))}"
     )
 
-    let forkURL = source.deletingLastPathComponent().appendingPathComponent("\(forkedSessionID).jsonl")
-    let payload = Data((lines.joined(separator: "\n") + "\n").utf8)
-    // Owner-only permissions, like upstream; the new UUID makes the name unique.
-    guard FileManager.default.createFile(atPath: forkURL.path, contents: payload, attributes: [.posixPermissions: 0o600]) else {
-        throw ClaudeAgentError.invalidArgument("Could not write forked session at \(forkURL.path)")
-    }
-    return ForkSessionResult(sessionID: forkedSessionID)
+    return (forkedSessionID, lines)
 }
 
 // MARK: Helpers

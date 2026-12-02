@@ -163,7 +163,7 @@ private func claudeConfigHomeDirectory() -> URL {
     return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude", isDirectory: true)
 }
 
-private func projectsDirectory() -> URL {
+func projectsDirectory() -> URL {
     claudeConfigHomeDirectory().appendingPathComponent("projects", isDirectory: true)
 }
 
@@ -176,11 +176,11 @@ private func projectDirectories() -> [URL] {
 }
 
 /// Resolves symlinks and normalizes to NFC, like upstream's realpath + NFC.
-private func canonicalizePath(_ path: String) -> String {
+func canonicalizePath(_ path: String) -> String {
     URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path.precomposedStringWithCanonicalMapping
 }
 
-private func sanitizePath(_ path: String) -> String {
+func sanitizePath(_ path: String) -> String {
     let sanitized = path.map { $0.isLetter || $0.isNumber ? $0 : "-" }
     let string = String(sanitized)
     if string.count <= 200 {
@@ -234,7 +234,19 @@ private func readSessions(from directory: URL, projectPath: String?) async -> [S
 /// files, sidechain sessions, and metadata-only sessions with no summary.
 private func parseSessionInfo(at url: URL, sessionID: String, projectPath: String?) -> SDKSessionInfo? {
     guard let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
-    let text = String(decoding: data, as: UTF8.self)
+    let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+    let lastModified = Int((values?.contentModificationDate ?? .distantPast).timeIntervalSince1970 * 1000)
+    return parseSessionInfo(
+        text: String(decoding: data, as: UTF8.self),
+        sessionID: sessionID,
+        lastModified: lastModified,
+        fileSize: values?.fileSize ?? data.count,
+        projectPath: projectPath
+    )
+}
+
+/// Session metadata from JSONL text (a local file or entries loaded from a store).
+func parseSessionInfo(text: String, sessionID: String, lastModified: Int, fileSize: Int, projectPath: String?) -> SDKSessionInfo? {
     let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
     let firstLine = lines.first.map(String.init) ?? ""
     if firstLine.contains("\"isSidechain\": true") || firstLine.contains("\"isSidechain\":true") {
@@ -258,10 +270,6 @@ private func parseSessionInfo(at url: URL, sessionID: String, projectPath: Strin
     let tag = lines.last(where: { $0.hasPrefix("{\"type\":\"tag\"") })
         .flatMap { extractLastJSONStringField(from: String($0), key: "tag") }
         .flatMap { $0.isEmpty ? nil : $0 }
-
-    let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-    let lastModified = Int((values?.contentModificationDate ?? .distantPast).timeIntervalSince1970 * 1000)
-    let fileSize = values?.fileSize ?? data.count
 
     return SDKSessionInfo(
         sessionID: sessionID,
@@ -288,7 +296,7 @@ private func extractFirstJSONStringField(from text: String, key: String) -> Stri
     return decodeJSONStringLiteralContents(String(text[range]))
 }
 
-private func parseISO8601Milliseconds(_ value: String) -> Int? {
+func parseISO8601Milliseconds(_ value: String) -> Int? {
     let withFraction = ISO8601DateFormatter()
     withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     let plain = ISO8601DateFormatter()
@@ -356,7 +364,7 @@ func extractFirstPrompt(from lines: [Substring]) -> String? {
     return nil
 }
 
-private typealias TranscriptEntry = [String: JSONValue]
+typealias TranscriptEntry = [String: JSONValue]
 
 private func readSessionFile(sessionID: String, directory: String?) async -> String? {
     guard let url = await resolveSessionFileURL(sessionID: sessionID, directory: directory) else { return nil }
@@ -403,7 +411,7 @@ private func resolveSubagentsDirectory(sessionID: String, directory: String?) as
 
 /// Recursively collects `agent-<id>.jsonl` files (they may be nested, for
 /// example under `workflows/<runId>/`), visiting entries in name order.
-private func collectAgentFiles(in directory: URL) -> [(agentID: String, url: URL)] {
+func collectAgentFiles(in directory: URL) -> [(agentID: String, url: URL)] {
     guard let entries = try? FileManager.default.contentsOfDirectory(
         at: directory,
         includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey]
@@ -423,7 +431,7 @@ private func collectAgentFiles(in directory: URL) -> [(agentID: String, url: URL
     return results
 }
 
-private func readAgentMetadataSidecar(transcriptURL: URL) -> [String: JSONValue]? {
+func readAgentMetadataSidecar(transcriptURL: URL) -> [String: JSONValue]? {
     let name = String(transcriptURL.lastPathComponent.dropLast(".jsonl".count)) + ".meta.json"
     let url = transcriptURL.deletingLastPathComponent().appendingPathComponent(name)
     guard let data = try? Data(contentsOf: url),
@@ -436,7 +444,7 @@ private func readAgentMetadataSidecar(transcriptURL: URL) -> [String: JSONValue]
 
 /// Subagent transcripts are linear: walk `parentUuid` links back from the
 /// last user/assistant entry.
-private func buildSubagentChain(_ entries: [TranscriptEntry]) -> [TranscriptEntry] {
+func buildSubagentChain(_ entries: [TranscriptEntry]) -> [TranscriptEntry] {
     var byUUID: [String: TranscriptEntry] = [:]
     for entry in entries {
         if let uuid = entry["uuid"]?.stringValue {
@@ -457,7 +465,7 @@ private func buildSubagentChain(_ entries: [TranscriptEntry]) -> [TranscriptEntr
     return chain.reversed()
 }
 
-private func parseTranscriptEntries(_ content: String) -> [TranscriptEntry] {
+func parseTranscriptEntries(_ content: String) -> [TranscriptEntry] {
     content
         .split(separator: "\n")
         .compactMap { line in
@@ -478,7 +486,7 @@ private func parseTranscriptEntries(_ content: String) -> [TranscriptEntry] {
 /// assistant leaf, walks `parentUuid` links back to the root, then restores
 /// parallel tool calls and results that the single chain skips (upstream
 /// `_build_conversation_chain`).
-private func buildConversationChain(_ entries: [TranscriptEntry]) -> [TranscriptEntry] {
+func buildConversationChain(_ entries: [TranscriptEntry]) -> [TranscriptEntry] {
     guard !entries.isEmpty else { return [] }
     var byUUID: [String: TranscriptEntry] = [:]
     var orderedUUIDs: [String] = []
@@ -699,7 +707,7 @@ private func stableSorted(_ entries: [TranscriptEntry], by key: (TranscriptEntry
         .map(\.element)
 }
 
-private func isVisibleTranscriptEntry(_ entry: TranscriptEntry) -> Bool {
+func isVisibleTranscriptEntry(_ entry: TranscriptEntry) -> Bool {
     guard let type = entry["type"]?.stringValue else { return false }
     guard type == "user" || type == "assistant" else { return false }
     if entry["isMeta"]?.boolValue == true { return false }
@@ -708,7 +716,7 @@ private func isVisibleTranscriptEntry(_ entry: TranscriptEntry) -> Bool {
     return true
 }
 
-private func makeSessionTranscriptMessage(
+func makeSessionTranscriptMessage(
     _ entry: TranscriptEntry,
     parentToolUseID: String? = nil,
     parentAgentID: String? = nil

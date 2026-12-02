@@ -943,6 +943,12 @@ public struct ClaudeAgentOptions: Sendable, Equatable {
     /// App identifier sent on API requests (`CLAUDE_AGENT_SDK_CLIENT_APP`).
     /// An empty string sends none.
     public var clientApp: String?
+    /// Mirror transcripts to this store (`--session-mirror`), and load
+    /// `resume` / `continueConversation` sessions from it.
+    public var sessionStore: (any SessionStore)?
+    public var sessionStoreFlush: SessionStoreFlushMode
+    /// Timeout for each store call while preparing a store-backed resume.
+    public var loadTimeoutMS: Int
 
     public init(
         tools: ToolsConfiguration? = nil,
@@ -992,8 +998,14 @@ public struct ClaudeAgentOptions: Sendable, Equatable {
         resumeDropsTurn: String? = nil,
         skills: SkillsConfiguration? = nil,
         taskBudget: TaskBudget? = nil,
-        clientApp: String? = nil
+        clientApp: String? = nil,
+        sessionStore: (any SessionStore)? = nil,
+        sessionStoreFlush: SessionStoreFlushMode = .batched,
+        loadTimeoutMS: Int = 60_000
     ) {
+        self.sessionStore = sessionStore
+        self.sessionStoreFlush = sessionStoreFlush
+        self.loadTimeoutMS = loadTimeoutMS
         self.strictMCPConfig = strictMCPConfig
         self.sessionID = sessionID
         self.includeHookEvents = includeHookEvents
@@ -1088,7 +1100,11 @@ public struct ClaudeAgentOptions: Sendable, Equatable {
             lhs.resumeDropsTurn == rhs.resumeDropsTurn &&
             lhs.skills == rhs.skills &&
             lhs.taskBudget == rhs.taskBudget &&
-            lhs.clientApp == rhs.clientApp
+            lhs.clientApp == rhs.clientApp &&
+            // Stores are compared by presence only, like handler closures.
+            (lhs.sessionStore == nil) == (rhs.sessionStore == nil) &&
+            lhs.sessionStoreFlush == rhs.sessionStoreFlush &&
+            lhs.loadTimeoutMS == rhs.loadTimeoutMS
     }
 }
 
