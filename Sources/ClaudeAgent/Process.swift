@@ -142,6 +142,10 @@ actor ClaudeAgentProcess {
         let platformOptions = try buildPlatformOptions()
         let inputStream = self.input.stream
         let stderrBuffer = self.stderr
+        // Split on LF only: JSON strings may legally contain raw U+2028/U+2029,
+        // which the default line-break separator would split on.
+        let lineSeparator = SubprocessOutputSequence.StringSequence<UTF8>.Separator.unicodeScalarSequence(["\n"])
+        let stdoutBuffering: SubprocessOutputSequence.StringSequence<UTF8>.BufferingPolicy = options.maxBufferSize.map { .maxLineLength($0) } ?? .unbounded
 
         task = Task {
             let result = try await Subprocess.run(
@@ -150,8 +154,13 @@ actor ClaudeAgentProcess {
                 environment: environment,
                 workingDirectory: workingDirectory,
                 platformOptions: platformOptions,
-                preferredBufferSize: 1
-            ) { _, standardInput, standardOutput, standardError in
+                input: .inputWriter,
+                output: .sequence,
+                error: .sequence
+            ) { execution in
+                let standardInput = execution.standardInputWriter
+                let standardOutput = execution.standardOutput
+                let standardError = execution.standardError
                 try await withThrowingTaskGroup(of: Void.self) { group in
                     group.addTask {
                         for await command in inputStream {
@@ -167,7 +176,7 @@ actor ClaudeAgentProcess {
                     }
 
                     group.addTask {
-                        for try await line in standardOutput.lines() {
+                        for try await line in standardOutput.strings(separatedBy: lineSeparator, bufferingPolicy: stdoutBuffering) {
                             try await self.handleOutputLine(line)
                         }
                         // stdout closed: the CLI is exiting, so stop waiting for
@@ -176,7 +185,7 @@ actor ClaudeAgentProcess {
                     }
 
                     group.addTask {
-                        for try await line in standardError.lines() {
+                        for try await line in standardError.strings(separatedBy: lineSeparator, bufferingPolicy: .unbounded) {
                             await stderrBuffer.append(line)
                         }
                     }
@@ -1085,7 +1094,7 @@ actor ClaudeAgentProcess {
             throw ClaudeAgentError.processExited(result.terminationStatus, nil)
         }
 
-        let versionOutput = (result.standardOutput ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let versionOutput = result.standardOutput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let version = parseVersion(from: versionOutput) else {
             return
         }

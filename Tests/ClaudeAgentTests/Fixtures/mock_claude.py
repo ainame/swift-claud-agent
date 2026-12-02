@@ -8,7 +8,8 @@ LOG_PATH = os.environ.get("MOCK_LOG_PATH")
 
 def emit(payload):
     log(f"emit {payload}")
-    sys.stdout.write(json.dumps(payload) + "\n")
+    # MOCK_RAW_UNICODE keeps U+2028/U+2029 unescaped, like the Node CLI's JSON.stringify.
+    sys.stdout.write(json.dumps(payload, ensure_ascii=os.environ.get("MOCK_RAW_UNICODE") != "1") + "\n")
     sys.stdout.flush()
 
 
