@@ -195,9 +195,11 @@ func sanitizePath(_ path: String) -> String {
 
 /// Splits JSONL text into lines on LF only (CRLF-safe; raw U+2028 inside JSON stays intact).
 func jsonlLines(_ text: String) -> [String] {
-    text.components(separatedBy: "\n").compactMap { line in
-        let trimmed = line.hasSuffix("\r") ? String(line.dropLast()) : line
-        return trimmed.isEmpty ? nil : trimmed
+    // Split on unicode scalars: "\r\n" is a single Character, and
+    // swift-corelibs-foundation's components(separatedBy:) does not split it.
+    text.unicodeScalars.split(separator: "\n").compactMap { scalars in
+        let line = scalars.last == "\r" ? scalars.dropLast() : scalars[...]
+        return line.isEmpty ? nil : String(String.UnicodeScalarView(line))
     }
 }
 
