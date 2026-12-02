@@ -1,0 +1,4 @@
+interface:
+  display_name: "Claude Agent SDK Release"
+  short_description: "Parity-check and release the Swift port at the upstream version"
+  default_prompt: "Use $claude-agent-release to release this Swift ClaudeAgent port: confirm main is synced, derive the version from the vendored anthropics/claude-agent-sdk-python tag, run the feature parity check and show its report, then on approval prepare CHANGELOG.md, README.md and UPSTREAM.md, tag without a v prefix, and publish the GitHub release."

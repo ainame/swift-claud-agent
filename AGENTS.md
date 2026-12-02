@@ -43,7 +43,7 @@ These instructions apply to the entire repository.
 ## Versioning
 
 - Release versions match the vendored upstream Python SDK release (`v0.2.189` ships as `0.2.189`).
-- Release only from the latest `main` after sync PRs merge, with a `Prepare <version> release` commit, a tag without a `v` prefix, and a GitHub release built from the changelog section.
+- Release with the repository skill `.claude/skills/claude-agent-release`: run its feature parity check and get the user's go-ahead first, then release only from the latest `main` with a `Prepare <version> release` commit, a tag without a `v` prefix, and a GitHub release built from the changelog section.
 
 ## Verification
 
