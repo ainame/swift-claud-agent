@@ -204,6 +204,18 @@ func clientControlCommandsRoundTrip() async throws {
     #expect(status.mcpServers.first?.serverInfo?.name == "mock-server")
     #expect(status.mcpServers.first?.config == .sdk(name: "mock-server"))
     #expect(status.mcpServers.first?.tools?.first?.annotations?.readOnly == true)
+    let usage = try await client.getContextUsage()
+    #expect(usage.categories == [
+        ContextUsageCategory(name: "System prompt", tokens: 3000, color: "gray"),
+        ContextUsageCategory(name: "MCP tools", tokens: 1200, color: "cyan", isDeferred: true),
+    ])
+    #expect(usage.totalTokens == 4200)
+    #expect(usage.maxTokens == 200_000)
+    #expect(usage.percentage == 2.1)
+    #expect(usage.model == "mock-claude")
+    #expect(usage.isAutoCompactEnabled == true)
+    #expect(usage.autoCompactThreshold == nil)
+    #expect(usage.memoryFiles?.count == 1)
     try await client.reconnectMCPServer("tools")
     try await client.toggleMCPServer("tools", enabled: false)
     try await client.stopTask("task-1")
@@ -442,6 +454,7 @@ func commandLineAndInitializePayloadEncodeParityOptions() async throws {
     #expect(argumentValue("--max-budget-usd", in: argv) == "1.25")
     #expect(argv.contains("--continue"))
     #expect(argumentValue("--resume", in: argv) == "session-123")
+    #expect(argv.contains("--resume=session-123"))
     #expect(argv.contains("--include-partial-messages"))
     #expect(argv.contains("--fork-session"))
     #expect(argumentValue("--setting-sources", in: argv) == "user,project")
@@ -658,14 +671,18 @@ private func collectMessages(from stream: AsyncThrowingStream<Message, Error>) a
     return messages
 }
 
-private func argumentValue(_ flag: String, in arguments: [String]) -> String? {
+/// Value of `flag`, given either as two tokens or in `--flag=value` form.
+func argumentValue(_ flag: String, in arguments: [String]) -> String? {
+    if let joined = arguments.first(where: { $0.hasPrefix(flag + "=") }) {
+        return String(joined.dropFirst(flag.count + 1))
+    }
     guard let index = arguments.firstIndex(of: flag), index + 1 < arguments.count else {
         return nil
     }
     return arguments[index + 1]
 }
 
-private func readMockLogEntries(at url: URL) throws -> [[String: JSONValue]] {
+func readMockLogEntries(at url: URL) throws -> [[String: JSONValue]] {
     let text = try String(contentsOf: url, encoding: .utf8)
     return try text
         .split(separator: "\n")
@@ -690,7 +707,7 @@ private func parseJSONObject(_ string: String) throws -> [String: JSONValue] {
     return try dictionary.mapValues(JSONValue.init(any:))
 }
 
-private func makeTemporaryDirectory() -> URL {
+func makeTemporaryDirectory() -> URL {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url

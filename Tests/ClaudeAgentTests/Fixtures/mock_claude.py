@@ -270,6 +270,28 @@ def main():
                         {"commands": [], "output_style": "default"},
                     )
                 )
+            elif subtype == "get_context_usage":
+                emit(
+                    make_success_response(
+                        payload["request_id"],
+                        {
+                            "categories": [
+                                {"name": "System prompt", "tokens": 3000, "color": "gray"},
+                                {"name": "MCP tools", "tokens": 1200, "color": "cyan", "isDeferred": True},
+                            ],
+                            "totalTokens": 4200,
+                            "maxTokens": 200000,
+                            "rawMaxTokens": 200000,
+                            "percentage": 2.1,
+                            "model": "mock-claude",
+                            "isAutoCompactEnabled": True,
+                            "memoryFiles": [{"path": "CLAUDE.md", "tokens": 100}],
+                            "mcpTools": [],
+                            "agents": [],
+                            "gridRows": [],
+                        },
+                    )
+                )
             elif subtype == "mcp_status":
                 emit(
                     make_success_response(

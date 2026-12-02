@@ -83,6 +83,11 @@ public actor ClaudeAgentClient {
         try await process.getMCPStatus()
     }
 
+    /// Context window usage by category, the same data as the CLI's `/context`.
+    public func getContextUsage() async throws -> ContextUsageResponse {
+        try await process.getContextUsage()
+    }
+
     public func getServerInfo() async -> ServerInfo? {
         await process.getServerInfo()
     }
