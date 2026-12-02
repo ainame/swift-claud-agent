@@ -34,7 +34,7 @@
   - verified parity baseline: tag + SHA (advance only when no unclassified items remain for that release)
   - last reviewed date
   - coverage backlog with statuses, TypeScript-only candidates, intentional deviations
-- `CHANGELOG.md`: `Unreleased` (or the release section) records the vendored upstream release and user-visible changes.
+- `CHANGELOG.md`: `## [Unreleased]` records the vendored upstream release and user-visible changes, one PR link per bullet; `**Migration:**` bullets call out breaking changes.
 - `README.md`: short baseline note matches `UPSTREAM.md`.
 - `NOTICE`: legal attribution only; change it only when attribution requirements change.
 
@@ -42,4 +42,4 @@
 
 - `swift test`; `swift build` for substantial work.
 - Commit meaningful steps, push, open a PR with the compact body from `gap-closure-and-pr-report.md`.
-- Release (tag without `v`) only after merge, from latest `main`, when the user asks.
+- After merge, release from latest `main`: the version equals the vendored upstream release (`v0.2.189` -> `0.2.189`), tag without `v`, `Prepare <version> release` commit, GitHub release from the changelog section.
