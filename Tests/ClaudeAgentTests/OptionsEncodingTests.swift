@@ -208,4 +208,104 @@ struct OptionsEncodingTests {
         }
         #expect(assistant.content == [.text(TextBlock(text: "echo: a\u{2028}b\u{2029}c"))])
     }
+
+    @Test
+    func encodesFullAgentDefinition() async throws {
+        let capture = try await run { options in
+            options.agents = [
+                "reviewer": AgentDefinition(
+                    description: "Reviews code",
+                    prompt: "Review carefully",
+                    tools: ["Read"],
+                    model: "claude-opus-5-5",
+                    disallowedTools: ["Bash"],
+                    skills: ["pdf"],
+                    memory: .project,
+                    mcpServers: [.name("github"), .inline(["docs": .object(["type": .string("http"), "url": .string("https://example.com")])])],
+                    initialPrompt: "Start by reading README",
+                    maxTurns: 3,
+                    background: true,
+                    effort: .level(.high),
+                    permissionMode: .plan
+                ),
+                "counter": AgentDefinition(description: "c", prompt: "p", model: .haiku, effort: .value(5)),
+            ]
+        }
+        let agents = try #require(capture.initialize["agents"]?.objectValue)
+        let reviewer = try #require(agents["reviewer"]?.objectValue)
+        #expect(reviewer["model"] == .string("claude-opus-5-5"))
+        #expect(reviewer["disallowedTools"] == .array([.string("Bash")]))
+        #expect(reviewer["skills"] == .array([.string("pdf")]))
+        #expect(reviewer["memory"] == .string("project"))
+        #expect(reviewer["mcpServers"]?.arrayValue?.first == .string("github"))
+        #expect(reviewer["mcpServers"]?.arrayValue?.last?.objectValue?["docs"]?.objectValue?["type"] == .string("http"))
+        #expect(reviewer["initialPrompt"] == .string("Start by reading README"))
+        #expect(reviewer["maxTurns"] == .number(3))
+        #expect(reviewer["background"] == .bool(true))
+        #expect(reviewer["effort"] == .string("high"))
+        #expect(reviewer["permissionMode"] == .string("plan"))
+        let counter = try #require(agents["counter"]?.objectValue)
+        #expect(counter["model"] == .string("haiku"))
+        #expect(counter["effort"] == .number(5))
+        #expect(counter["maxTurns"] == nil)
+    }
+
+    @Test
+    func encodesSandboxNetworkDomains() throws {
+        let network = SandboxNetworkConfig.values(
+            allowLocalBinding: true,
+            allowedDomains: ["github.com", "*.npmjs.org"],
+            deniedDomains: ["evil.example"],
+            allowManagedDomainsOnly: false,
+            allowMachLookup: ["com.apple.*"]
+        )
+        let object = network.jsonObject
+        #expect(object["allowedDomains"] as? [String] == ["github.com", "*.npmjs.org"])
+        #expect(object["deniedDomains"] as? [String] == ["evil.example"])
+        #expect(object["allowManagedDomainsOnly"] as? Bool == false)
+        #expect(object["allowMachLookup"] as? [String] == ["com.apple.*"])
+        #expect(object["allowLocalBinding"] as? Bool == true)
+        #expect(object["httpProxyPort"] == nil)
+    }
+
+    private func runWithBlockingHook(mode: String?) async throws -> (initialize: [String: JSONValue]?, error: Error?) {
+        let fixture = try #require(mockClaudeCLIPath())
+        let logURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("log")
+        var env = ["MOCK_LOG_PATH": logURL.path, "MOCK_RESULT_AFTER_ASSISTANT": "1"]
+        if let mode { env["MOCK_HOOK_ON_FAILURE"] = mode }
+        let options = ClaudeAgentOptions(
+            cliPath: fixture,
+            env: env,
+            hooks: [.preToolUse: [HookMatcher(matcher: "Bash", hooks: [{ _, _, _ in HookOutput() }], onFailure: .block)]],
+            skipVersionCheck: true
+        )
+        var thrown: Error?
+        do {
+            for try await _ in ClaudeAgent.query(prompt: "hook", options: options) {}
+        } catch {
+            thrown = error
+        }
+        let entries = try readMockLogEntries(at: logURL)
+        let initialize = entries.compactMap { $0["recv"]?.objectValue }.first {
+            $0["request"]?.objectValue?["subtype"]?.stringValue == "initialize"
+        }?["request"]?.objectValue
+        return (initialize, thrown)
+    }
+
+    @Test
+    func blockingHookIsSentAndAcceptedWhenSupported() async throws {
+        let (initialize, error) = try await runWithBlockingHook(mode: "supported")
+        #expect(error == nil)
+        let matcher = initialize?["hooks"]?.objectValue?["PreToolUse"]?.arrayValue?.first?.objectValue
+        #expect(matcher?["onFailure"] == .string("block"))
+    }
+
+    @Test(arguments: [nil, "not_applied"] as [String?])
+    func blockingHookFailsClosedWhenCLICannotHonorIt(mode: String?) async throws {
+        let (_, error) = try await runWithBlockingHook(mode: mode)
+        guard case .connectionFailed? = error as? ClaudeAgentError else {
+            Issue.record("Expected connectionFailed, got \(String(describing: error))")
+            return
+        }
+    }
 }

@@ -56,6 +56,7 @@ ALIASES: dict[str, list[str]] = {
     "ResultError": ["resultError"],
     "TERMINAL_TASK_STATUSES": ["terminalTaskStatuses"],
     "strict_mcp_config": ["strictMCPConfig"],
+    "CLIConnectionError": ["connectionFailed"],
 }
 
 

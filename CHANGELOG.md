@@ -17,6 +17,10 @@ Vendored upstream: Claude Agent SDK for Python `v0.2.189` (`6c1b03f920981a5e93ef
 - `SystemPromptConfiguration.custom(prompt:snapshot:)` and `.file(path:)`; `SystemPromptPreset` `excludeDynamicSections` and `snapshot`.
 - `ThinkingDisplay` and `ThinkingConfig.adaptive(display:)` / `.enabled(budgetTokens:display:)`; `PermissionMode.dontAsk` / `.auto`; `EffortLevel.xhigh`.
 - `ClaudeAgentClient.getContextUsage()` with `ContextUsageResponse` and `ContextUsageCategory`.
+- `HookMatcher.onFailure` (`HookOnFailure.block` / `.continue`). A blocking hook fails closed: `connect` throws `ClaudeAgentError.connectionFailed` when the CLI would not honor it.
+- `AgentDefinition` fields `disallowedTools`, `skills`, `memory`, `mcpServers`, `initialPrompt`, `maxTurns`, `background`, `effort` and `permissionMode`; `AgentModel` accepts full model IDs.
+- `ToolPermissionContext` fields `toolUseID`, `agentID`, `blockedPath`, `decisionReason`, `title`, `displayName` and `description`.
+- Sandbox network `allowedDomains`, `deniedDomains`, `allowManagedDomainsOnly` and `allowMachLookup`.
 - Session helpers: `ClaudeAgent.getSessionInfo(sessionID:directory:)`, `listSubagents(sessionID:directory:)`, `getSubagentMessages(sessionID:agentID:directory:limit:offset:)`, `listSessions(offset:)`, `SDKSessionInfo.tag` / `createdAt`, and `SessionTranscriptMessage.parentAgentID`.
 - `ContentBlock.serverToolUse(ServerToolUseBlock)` and `ContentBlock.serverToolResult(ServerToolResultBlock)` for server-side tool calls such as `advisor` and `web_search`, with an extensible `ServerToolName`.
 
@@ -32,6 +36,7 @@ Vendored upstream: Claude Agent SDK for Python `v0.2.189` (`6c1b03f920981a5e93ef
 - `CLAUDECODE` is removed from the CLI's environment.
 - Session summaries now prefer a user-set or AI-generated title, then the last prompt, then the summary entry, then the first prompt, matching the Python SDK. `getSessionMessages` also looks in git worktrees when `directory` is given.
 - Exhaustive `switch` statements over `PermissionMode`, `EffortLevel` and `SystemPromptConfiguration` must handle the new cases.
+- `AgentModel` is now an open string type instead of an enum; `.sonnet`, `.opus`, `.haiku` and `.inherit` still work, but `switch` over it needs a `default`.
 - Unknown top-level message types are skipped, as before; `rate_limit_event` and `conversation_reset` are no longer dropped.
 
 ### Fixed

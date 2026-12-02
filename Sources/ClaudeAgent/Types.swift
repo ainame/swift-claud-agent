@@ -24,24 +24,124 @@ public enum SdkBeta: String, Sendable, Codable, Equatable {
     case context1M20250807 = "context-1m-2025-08-07"
 }
 
-public enum AgentModel: String, Sendable, Codable, Equatable {
-    case sonnet
-    case opus
-    case haiku
-    case inherit
+/// A subagent model: an alias (`sonnet`, `opus`, `haiku`, `inherit`) or a full model ID.
+public struct AgentModel: OpenStringValue, Codable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+
+    public init(from decoder: any Decoder) throws {
+        self.rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    public static let sonnet: AgentModel = "sonnet"
+    public static let opus: AgentModel = "opus"
+    public static let haiku: AgentModel = "haiku"
+    public static let inherit: AgentModel = "inherit"
+}
+
+/// Where a subagent keeps its memory.
+public enum AgentMemory: String, Sendable, Codable, Equatable {
+    case user
+    case project
+    case local
+}
+
+/// An MCP server available to a subagent: a configured server's name, or an
+/// inline `{name: config}` object.
+public enum AgentMCPServer: Sendable, Codable, Equatable {
+    case name(String)
+    case inline([String: JSONValue])
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let name = try? container.decode(String.self) {
+            self = .name(name)
+        } else {
+            self = .inline(try container.decode([String: JSONValue].self))
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .name(let name): try container.encode(name)
+        case .inline(let config): try container.encode(config)
+        }
+    }
+}
+
+/// A subagent's effort: a named level or a numeric value.
+public enum AgentEffort: Sendable, Codable, Equatable {
+    case level(EffortLevel)
+    case value(Int)
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let value = try? container.decode(Int.self) {
+            self = .value(value)
+        } else {
+            self = .level(try container.decode(EffortLevel.self))
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .level(let level): try container.encode(level)
+        case .value(let value): try container.encode(value)
+        }
+    }
 }
 
 public struct AgentDefinition: Sendable, Codable, Equatable {
     public let description: String
     public let prompt: String
+    /// Allowed tools. Passing `"Skill"` here is deprecated upstream; use `skills`.
     public let tools: [String]?
+    public let disallowedTools: [String]?
     public let model: AgentModel?
+    public let skills: [String]?
+    public let memory: AgentMemory?
+    public let mcpServers: [AgentMCPServer]?
+    public let initialPrompt: String?
+    public let maxTurns: Int?
+    public let background: Bool?
+    public let effort: AgentEffort?
+    public let permissionMode: PermissionMode?
 
-    public init(description: String, prompt: String, tools: [String]? = nil, model: AgentModel? = nil) {
+    public init(
+        description: String,
+        prompt: String,
+        tools: [String]? = nil,
+        model: AgentModel? = nil,
+        disallowedTools: [String]? = nil,
+        skills: [String]? = nil,
+        memory: AgentMemory? = nil,
+        mcpServers: [AgentMCPServer]? = nil,
+        initialPrompt: String? = nil,
+        maxTurns: Int? = nil,
+        background: Bool? = nil,
+        effort: AgentEffort? = nil,
+        permissionMode: PermissionMode? = nil
+    ) {
         self.description = description
         self.prompt = prompt
         self.tools = tools
         self.model = model
+        self.disallowedTools = disallowedTools
+        self.skills = skills
+        self.memory = memory
+        self.mcpServers = mcpServers
+        self.initialPrompt = initialPrompt
+        self.maxTurns = maxTurns
+        self.background = background
+        self.effort = effort
+        self.permissionMode = permissionMode
     }
 }
 
@@ -284,25 +384,66 @@ public struct HookOutput: Sendable, Equatable {
 
 public typealias HookCallback = @Sendable (HookInput, String?, HookContext) async throws -> HookOutput
 
+/// What happens when a hook callback fails (throws or returns an invalid result).
+public enum HookOnFailure: String, Sendable, Equatable {
+    /// Carry on as if the hook had not run (the CLI default).
+    case `continue`
+    /// Block the action. Requires a CLI that supports it; `connect` throws otherwise.
+    case block
+}
+
 public struct HookMatcher: Sendable {
     public let matcher: String?
     public let hooks: [HookCallback]
     public let timeout: Double?
+    public let onFailure: HookOnFailure?
 
-    public init(matcher: String? = nil, hooks: [HookCallback] = [], timeout: Double? = nil) {
+    public init(matcher: String? = nil, hooks: [HookCallback] = [], timeout: Double? = nil, onFailure: HookOnFailure? = nil) {
         self.matcher = matcher
         self.hooks = hooks
         self.timeout = timeout
+        self.onFailure = onFailure
     }
 }
 
 public struct ToolPermissionContext: Sendable, Equatable {
     public let signal: JSONValue?
     public let suggestions: [PermissionUpdate]
+    /// Identifies this tool call; parallel calls in one message differ.
+    public let toolUseID: String?
+    /// The subagent's ID when the request comes from a subagent.
+    public let agentID: String?
+    /// The file path that triggered the request, if any.
+    public let blockedPath: String?
+    /// Why the request was triggered (for example a PreToolUse hook's reason).
+    public let decisionReason: String?
+    /// Full prompt sentence, for example "Claude wants to read foo.txt".
+    public let title: String?
+    /// Short noun phrase for the action, for example "Read file".
+    public let displayName: String?
+    /// Human-readable subtitle for a permission UI.
+    public let description: String?
 
-    public init(signal: JSONValue? = nil, suggestions: [PermissionUpdate] = []) {
+    public init(
+        signal: JSONValue? = nil,
+        suggestions: [PermissionUpdate] = [],
+        toolUseID: String? = nil,
+        agentID: String? = nil,
+        blockedPath: String? = nil,
+        decisionReason: String? = nil,
+        title: String? = nil,
+        displayName: String? = nil,
+        description: String? = nil
+    ) {
         self.signal = signal
         self.suggestions = suggestions
+        self.toolUseID = toolUseID
+        self.agentID = agentID
+        self.blockedPath = blockedPath
+        self.decisionReason = decisionReason
+        self.title = title
+        self.displayName = displayName
+        self.description = description
     }
 }
 
@@ -440,21 +581,37 @@ public struct ServerInfo: Sendable, Codable, Equatable {
 }
 
 public enum SandboxNetworkConfig: Sendable, Codable, Equatable {
+    /// - Parameters:
+    ///   - allowedDomains: Domains sandboxed processes may reach.
+    ///   - deniedDomains: Domains always blocked, even if allowed above.
+    ///   - allowManagedDomainsOnly: In managed settings, honor only managed `allowedDomains`.
+    ///   - allowMachLookup: macOS XPC/Mach service names to allow (trailing `*` allowed).
     case values(
         allowUnixSockets: [String]? = nil,
         allowAllUnixSockets: Bool? = nil,
         allowLocalBinding: Bool? = nil,
         httpProxyPort: Int? = nil,
-        socksProxyPort: Int? = nil
+        socksProxyPort: Int? = nil,
+        allowedDomains: [String]? = nil,
+        deniedDomains: [String]? = nil,
+        allowManagedDomainsOnly: Bool? = nil,
+        allowMachLookup: [String]? = nil
     )
 
     public var jsonObject: [String: Any] {
         switch self {
-        case .values(let allowUnixSockets, let allowAllUnixSockets, let allowLocalBinding, let httpProxyPort, let socksProxyPort):
+        case .values(
+            let allowUnixSockets, let allowAllUnixSockets, let allowLocalBinding, let httpProxyPort, let socksProxyPort,
+            let allowedDomains, let deniedDomains, let allowManagedDomainsOnly, let allowMachLookup
+        ):
             var result: [String: Any] = [:]
+            if let allowedDomains { result["allowedDomains"] = allowedDomains }
+            if let deniedDomains { result["deniedDomains"] = deniedDomains }
+            if let allowManagedDomainsOnly { result["allowManagedDomainsOnly"] = allowManagedDomainsOnly }
             if let allowUnixSockets { result["allowUnixSockets"] = allowUnixSockets }
             if let allowAllUnixSockets { result["allowAllUnixSockets"] = allowAllUnixSockets }
             if let allowLocalBinding { result["allowLocalBinding"] = allowLocalBinding }
+            if let allowMachLookup { result["allowMachLookup"] = allowMachLookup }
             if let httpProxyPort { result["httpProxyPort"] = httpProxyPort }
             if let socksProxyPort { result["socksProxyPort"] = socksProxyPort }
             return result
