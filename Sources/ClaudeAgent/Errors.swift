@@ -15,6 +15,10 @@ public enum ClaudeAgentError: Error, LocalizedError, Sendable {
     /// The CLI connection cannot provide what the options require (for example
     /// a hook set to block on failure that the CLI would not honor).
     case connectionFailed(String)
+    /// A session or transcript to change was not found.
+    case sessionNotFound(String)
+    /// An argument was rejected before anything was changed.
+    case invalidArgument(String)
 
     public var errorDescription: String? {
         switch self {
@@ -36,6 +40,8 @@ public enum ClaudeAgentError: Error, LocalizedError, Sendable {
         case .processNotRunning:
             return "Claude CLI process is not running"
         case .connectionFailed(let reason):
+            return reason
+        case .sessionNotFound(let reason), .invalidArgument(let reason):
             return reason
         }
     }
