@@ -50,7 +50,7 @@ Sync this Swift port against the OSS Claude Agent SDK for Python, then update co
    - Commit each meaningful change. Push the branch and open a PR whenever the run changed the repository, including metadata-only and workflow-only changes.
    - If push or PR creation is blocked, keep the local commits and report the exact blocker.
    - Release versions match the vendored upstream release: syncing to `v0.2.189` ships as `0.2.189` (tag without `v`). When a release spans several sync PRs, release once after the last one merges.
-   - After the sync PRs merge, release from the latest `main` with the `release-new-version` skill: commit `Prepare <version> release` (turn `## [Unreleased]` into `## [<version>] - <date>` with PR-linked bullets and update the README version line), tag `<version>`, push, and publish the GitHub release. Never tag a topic branch or a pre-merge commit.
+   - After the sync PRs merge, release with the repository skill `claude-agent-release`, which runs the feature parity check first and then tags `main`. Never tag a topic branch or a pre-merge commit.
    - If a sync only closes gaps without moving the pin, do not invent a new upstream-matching version; ask the user how to version it.
 9. **Report.** State the release tag and commit, the parity target (Python SDK), what was ported, which metadata files changed, the remaining backlog, and whether second-agent support actually ran.
 

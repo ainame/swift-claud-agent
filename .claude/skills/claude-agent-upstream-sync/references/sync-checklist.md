@@ -42,4 +42,4 @@
 
 - `swift test`; `swift build` for substantial work.
 - Commit meaningful steps, push, open a PR with the compact body from `gap-closure-and-pr-report.md`.
-- After merge, release from latest `main`: the version equals the vendored upstream release (`v0.2.189` -> `0.2.189`), tag without `v`, `Prepare <version> release` commit, GitHub release from the changelog section.
+- After merge, release with the `claude-agent-release` skill: parity check first, then the version equals the vendored upstream release (`v0.2.189` -> `0.2.189`), tag without `v`.
