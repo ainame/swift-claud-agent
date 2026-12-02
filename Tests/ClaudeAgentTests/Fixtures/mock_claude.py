@@ -102,7 +102,17 @@ def main():
                     "request": {
                         "subtype": "hook_callback",
                         "callback_id": hook_callback_id,
-                        "input": {"hook_event_name": "PreToolUse", "tool_name": "Bash"},
+                        "input": {
+                            "hook_event_name": "PreToolUse",
+                            "tool_name": "Bash",
+                            "tool_input": {"command": "ls"},
+                            "tool_use_id": "tool-123",
+                            "session_id": "mock-session",
+                            "transcript_path": "/tmp/t.jsonl",
+                            "cwd": "/work",
+                            "effort": {"level": "high"},
+                            "agent_id": "sub-1",
+                        },
                         "tool_use_id": "tool-123",
                     },
                 }
