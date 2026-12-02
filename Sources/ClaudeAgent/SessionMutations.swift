@@ -72,7 +72,7 @@ func forkSessionImpl(
     let text = String(decoding: data, as: UTF8.self)
 
     var entries: [[String: Any]] = []
-    for rawLine in text.split(separator: "\n") {
+    for rawLine in jsonlLines(text) {
         if let object = try? JSONSerialization.jsonObject(with: Data(rawLine.utf8)) as? [String: Any] {
             entries.append(object)
         }

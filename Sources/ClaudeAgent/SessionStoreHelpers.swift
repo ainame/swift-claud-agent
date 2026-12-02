@@ -401,7 +401,7 @@ private func appendJSONLFile(_ file: URL, key: SessionKey, store: any SessionSto
     let text = try String(contentsOf: file, encoding: .utf8)
     var batch: [SessionStoreEntry] = []
     var bytes = 0
-    for line in text.split(separator: "\n") where !line.isEmpty {
+    for line in jsonlLines(text) {
         batch.append(try JSONDecoder().decode([String: JSONValue].self, from: Data(line.utf8)))
         bytes += line.utf8.count
         if batch.count >= batchSize || bytes >= mirrorMaxPendingBytes {

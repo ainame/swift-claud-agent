@@ -947,7 +947,8 @@ public struct ClaudeAgentOptions: Sendable, Equatable {
     /// `resume` / `continueConversation` sessions from it.
     public var sessionStore: (any SessionStore)?
     public var sessionStoreFlush: SessionStoreFlushMode
-    /// Timeout for each store call while preparing a store-backed resume.
+    /// Timeout for each store call while preparing a store-backed resume, in
+    /// milliseconds; `0` disables it.
     public var loadTimeoutMS: Int
 
     public init(

@@ -57,6 +57,9 @@ Vendored upstream: Claude Agent SDK for Python `v0.2.189` (`6c1b03f920981a5e93ef
 
 - `getSessionMessages` now returns every call and result of a turn with parallel tool calls. The CLI links only one of the sibling entries into the `parentUuid` chain, and the rest are now re-inserted as upstream does. The newest main-thread leaf is chosen by file position, and non-message terminals are skipped.
 
+- Project folder names now replace every non-ASCII character with `-`, like the CLI. Previously local session lookups missed projects whose path contains letters such as `é` or CJK characters. JSONL readers also accept CRLF line endings.
+- `connect()` can no longer launch two CLI processes when called concurrently.
+
 ### Maintenance
 
 - `Scripts/audit_python_surface.py` now checks functions against Swift `func` declarations, compares upstream dataclass and TypedDict fields with the matching Swift types, and checks `Literal` values such as `PermissionMode` and `EffortLevel`.

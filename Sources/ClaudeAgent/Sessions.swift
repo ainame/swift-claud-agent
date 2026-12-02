@@ -180,13 +180,25 @@ func canonicalizePath(_ path: String) -> String {
     URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path.precomposedStringWithCanonicalMapping
 }
 
+/// Replaces every code point outside ASCII `[a-zA-Z0-9]` with `-`, like the
+/// CLI's project folder names; long names are truncated with a hash suffix.
 func sanitizePath(_ path: String) -> String {
-    let sanitized = path.map { $0.isLetter || $0.isNumber ? $0 : "-" }
-    let string = String(sanitized)
-    if string.count <= 200 {
-        return string
+    let scalars = path.unicodeScalars.map { scalar -> Character in
+        let isASCIIAlphanumeric = (0x30...0x39).contains(scalar.value) || (0x41...0x5A).contains(scalar.value) || (0x61...0x7A).contains(scalar.value)
+        return isASCIIAlphanumeric ? Character(scalar) : "-"
     }
-    return "\(String(string.prefix(200)))-\(simpleHash(path))"
+    if scalars.count <= 200 {
+        return String(scalars)
+    }
+    return "\(String(scalars.prefix(200)))-\(simpleHash(path))"
+}
+
+/// Splits JSONL text into lines on LF only (CRLF-safe; raw U+2028 inside JSON stays intact).
+func jsonlLines(_ text: String) -> [String] {
+    text.components(separatedBy: "\n").compactMap { line in
+        let trimmed = line.hasSuffix("\r") ? String(line.dropLast()) : line
+        return trimmed.isEmpty ? nil : trimmed
+    }
 }
 
 private func findProjectDirectory(for path: String) -> URL? {
@@ -466,8 +478,7 @@ func buildSubagentChain(_ entries: [TranscriptEntry]) -> [TranscriptEntry] {
 }
 
 func parseTranscriptEntries(_ content: String) -> [TranscriptEntry] {
-    content
-        .split(separator: "\n")
+    jsonlLines(content)
         .compactMap { line in
             guard let data = line.data(using: .utf8),
                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]

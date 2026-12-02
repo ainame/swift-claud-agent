@@ -321,3 +321,17 @@ struct SessionStoreConformanceTests {
         }
     }
 }
+
+@Suite
+struct SessionStoreReviewFixTests {
+    @Test
+    func projectKeysReplaceNonASCIICharactersLikeTheCLI() {
+        #expect(sanitizePath("/work/caf\u{00E9}") == "-work-caf-")
+        #expect(sanitizePath("/work/日本") == "-work---")
+    }
+
+    @Test
+    func jsonlLinesHandleCRLF() {
+        #expect(jsonlLines("{\"a\":1}\r\n{\"b\":\"x\u{2028}y\"}\r\n\n") == ["{\"a\":1}", "{\"b\":\"x\u{2028}y\"}"])
+    }
+}

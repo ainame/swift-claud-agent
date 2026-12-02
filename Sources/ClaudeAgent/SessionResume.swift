@@ -30,7 +30,8 @@ func validateSessionStoreOptions(_ options: ClaudeAgentOptions) throws {
 /// is nothing to load. Store failures and timeouts throw.
 func materializeResumeSession(_ options: ClaudeAgentOptions) async throws -> MaterializedResume? {
     guard let store = options.sessionStore, options.resume != nil || options.continueConversation else { return nil }
-    let timeout = UInt64(max(options.loadTimeoutMS, 0)) * 1_000_000
+    // Clamped so huge values cannot overflow; 0 disables the deadline.
+    let timeout = UInt64(min(max(options.loadTimeoutMS, 0), Int(Int32.max))) * 1_000_000
     let projectKey = ClaudeAgent.projectKey(forDirectory: options.cwd)
 
     let resolved: (sessionID: String, entries: [SessionStoreEntry])?
@@ -44,6 +45,8 @@ func materializeResumeSession(_ options: ClaudeAgentOptions) async throws -> Mat
 
     let base = FileManager.default.temporaryDirectory.appendingPathComponent("claude-resume-\(UUID().uuidString)", isDirectory: true)
     do {
+        // Owner-only from the start: credentials are copied in below.
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let projectDirectory = base.appendingPathComponent("projects", isDirectory: true).appendingPathComponent(projectKey, isDirectory: true)
         try FileManager.default.createDirectory(at: projectDirectory, withIntermediateDirectories: true)
         try writeJSONL(resolved.entries, to: projectDirectory.appendingPathComponent("\(resolved.sessionID).jsonl"))
