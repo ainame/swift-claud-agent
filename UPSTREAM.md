@@ -51,6 +51,11 @@ Ranked by user impact (I) and effort (E), 1-10. Items are **deferred** until a s
 | 10 | Transport abstraction | `Transport`, `McpSdkServerConfig` | 3 / 6 | Swift intentionally exposes only the subprocess transport (see deviations). Revisit only on request. |
 | 11 | Errors | `CLIConnectionError` | 3 / 2 | Map to an existing or new `ClaudeAgentError` case. |
 
+### Known issues found during review
+
+- Pre-existing: when a connected `ClaudeAgentClient` keeps stdin open and the CLI exits on its own, the subprocess task keeps waiting for input, so `receiveMessages()` does not finish (and does not surface `.resultError` / `.processExited`) until `disconnect()` or `finishInput()` is called. Needs a stdin-cancellation fix in `ClaudeAgentProcess.start()`.
+- `ClaudeAgentError.resultError` carries the parsed `ResultMessage`, so result fields this SDK does not model are not exposed (upstream `ResultError.data` keeps the raw payload).
+
 ### TypeScript-only candidates
 
 Seen in `@anthropic-ai/claude-agent-sdk@0.3.334` type definitions but not in Python `v0.2.189`. Not planned unless requested or adopted by Python: `archiveSession` / `unarchiveSession`, `prewarm`, `startup`, `resolveSettings`, and additional `SDKMessage` variants such as API retry, tool progress, auth status, memory recall, prompt suggestion and session state change messages.

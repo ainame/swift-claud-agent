@@ -47,7 +47,10 @@ func listSessionsImpl(
         deduped[session.sessionID] = session
     }
 
-    var sorted = deduped.values.sorted { $0.lastModified > $1.lastModified }
+    // Session ID breaks ties so pagination is stable across calls.
+    var sorted = deduped.values.sorted {
+        $0.lastModified != $1.lastModified ? $0.lastModified > $1.lastModified : $0.sessionID < $1.sessionID
+    }
     if offset > 0 {
         sorted = Array(sorted.dropFirst(offset))
     }
@@ -172,8 +175,9 @@ private func projectDirectories() -> [URL] {
     return urls.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
 }
 
+/// Resolves symlinks and normalizes to NFC, like upstream's realpath + NFC.
 private func canonicalizePath(_ path: String) -> String {
-    URL(fileURLWithPath: path).standardizedFileURL.path
+    URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path.precomposedStringWithCanonicalMapping
 }
 
 private func sanitizePath(_ path: String) -> String {
@@ -240,15 +244,17 @@ private func parseSessionInfo(at url: URL, sessionID: String, projectPath: Strin
         return nil
     }
 
+    // Like upstream's `or` chains, empty values fall through to the next source.
+    func nonEmpty(_ value: String?) -> String? { value?.isEmpty == false ? value : nil }
     // A user-set title wins over an AI-generated one.
-    let customTitle = extractLastJSONStringField(from: text, key: "customTitle")
-        ?? extractLastJSONStringField(from: text, key: "aiTitle")
-    let firstPrompt = extractFirstPrompt(from: lines)
+    let customTitle = nonEmpty(extractLastJSONStringField(from: text, key: "customTitle"))
+        ?? nonEmpty(extractLastJSONStringField(from: text, key: "aiTitle"))
+    let firstPrompt = nonEmpty(extractFirstPrompt(from: lines))
     let summary = customTitle
-        ?? extractLastJSONStringField(from: text, key: "lastPrompt")
-        ?? extractLastJSONStringField(from: text, key: "summary")
+        ?? nonEmpty(extractLastJSONStringField(from: text, key: "lastPrompt"))
+        ?? nonEmpty(extractLastJSONStringField(from: text, key: "summary"))
         ?? firstPrompt
-    guard let summary, !summary.isEmpty else { return nil }
+    guard let summary else { return nil }
 
     // Only `{"type":"tag"}` lines carry the session tag; a bare scan would
     // match tool inputs such as git or Docker tags.
@@ -267,16 +273,16 @@ private func parseSessionInfo(at url: URL, sessionID: String, projectPath: Strin
         fileSize: fileSize,
         customTitle: customTitle,
         firstPrompt: firstPrompt,
-        gitBranch: extractLastJSONStringField(from: text, key: "gitBranch"),
-        cwd: extractJSONStringField(from: firstLine, key: "cwd") ?? projectPath,
+        gitBranch: nonEmpty(extractLastJSONStringField(from: text, key: "gitBranch")),
+        // The first record may be metadata without `cwd`; take the first one found.
+        cwd: nonEmpty(extractFirstJSONStringField(from: text, key: "cwd")) ?? projectPath,
         tag: tag,
         createdAt: extractFirstJSONStringField(from: text, key: "timestamp").flatMap(parseISO8601Milliseconds)
     )
 }
 
 private func extractFirstJSONStringField(from text: String, key: String) -> String? {
-    let pattern = "\"\(NSRegularExpression.escapedPattern(for: key))\"\\s*:\\s*\"([^\"]*)\""
-    guard let regex = try? NSRegularExpression(pattern: pattern),
+    guard let regex = jsonStringFieldRegex(key: key),
           let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
           let range = Range(match.range(at: 1), in: text)
     else {
@@ -308,9 +314,14 @@ private func extractJSONStringField(from text: String, key: String) -> String? {
     return decodeJSONStringLiteralContents(String(suffix[afterQuote..<endQuote]))
 }
 
+/// Matches `"key": "value"`, allowing escaped characters (such as `\\"`) in the value.
+private func jsonStringFieldRegex(key: String) -> NSRegularExpression? {
+    let pattern = "\"\(NSRegularExpression.escapedPattern(for: key))\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\""
+    return try? NSRegularExpression(pattern: pattern)
+}
+
 private func extractLastJSONStringField(from text: String, key: String) -> String? {
-    let pattern = "\"\(NSRegularExpression.escapedPattern(for: key))\"\\s*:\\s*\"([^\"]*)\""
-    guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+    guard let regex = jsonStringFieldRegex(key: key) else { return nil }
     let nsRange = NSRange(text.startIndex..., in: text)
     let matches = regex.matches(in: text, range: nsRange)
     guard let match = matches.last, let range = Range(match.range(at: 1), in: text) else { return nil }
@@ -538,7 +549,7 @@ private func simpleHash(_ value: String) -> String {
 private func decodeJSONStringLiteralContents(_ value: String) -> String {
     let wrapped = "\"\(value)\""
     guard let data = wrapped.data(using: .utf8),
-          let decoded = try? JSONSerialization.jsonObject(with: data) as? String
+          let decoded = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) as? String
     else {
         return value
     }
