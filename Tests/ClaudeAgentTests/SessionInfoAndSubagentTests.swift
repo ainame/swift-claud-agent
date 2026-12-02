@@ -115,4 +115,40 @@ extension SessionHelperTests {
             #expect(main.first?.parentAgentID == nil)
         }
     }
+
+    @Test
+    func sessionInfoHandlesEmptyFallbacksEscapesAndLateCwd() async throws {
+        let configRoot = makeTemporaryDirectory()
+        let projectPath = makeTemporaryDirectory().path
+        let sessionID = "88888888-8888-8888-8888-888888888888"
+        try await withEnvironment("CLAUDE_CONFIG_DIR", configRoot.path) {
+            let projectDir = try makeSessionProjectDirectory(configRoot: configRoot, projectPath: projectPath)
+            try writeRaw([
+                #"{"type":"permission-mode","mode":"default"}"#,
+                #"{"type":"user","uuid":"u1","cwd":"\/late\/cwd","message":{"role":"user","content":"hi"}}"#,
+                #"{"type":"summary","summary":"Say \"hello\" twice"}"#,
+                #"{"type":"last-prompt","lastPrompt":""}"#,
+            ], to: projectDir.appendingPathComponent("\(sessionID).jsonl"))
+
+            let info = try #require(await ClaudeAgent.getSessionInfo(sessionID: sessionID))
+            #expect(info.summary == #"Say "hello" twice"#)
+            #expect(info.cwd == "/late/cwd")
+        }
+    }
+
+    @Test
+    func listSessionsBreaksModificationTimeTiesBySessionID() async throws {
+        let configRoot = makeTemporaryDirectory()
+        let projectPath = makeTemporaryDirectory().path
+        try await withEnvironment("CLAUDE_CONFIG_DIR", configRoot.path) {
+            let projectDir = try makeSessionProjectDirectory(configRoot: configRoot, projectPath: projectPath)
+            let ids = ["99999999-9999-9999-9999-99999999999b", "99999999-9999-9999-9999-99999999999a"]
+            for id in ids {
+                try writeRaw([#"{"type":"user","uuid":"u","message":{"role":"user","content":"same"}}"#],
+                             to: projectDir.appendingPathComponent("\(id).jsonl"), modified: Date(timeIntervalSince1970: 7_000))
+            }
+            let sessions = await ClaudeAgent.listSessions(directory: projectPath, includeWorktrees: false)
+            #expect(sessions.map(\.sessionID) == ids.sorted())
+        }
+    }
 }
