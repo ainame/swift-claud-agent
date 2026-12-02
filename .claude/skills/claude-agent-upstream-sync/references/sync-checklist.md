@@ -19,6 +19,7 @@
 
 - `python3 Scripts/audit_python_surface.py --ref <tag>`; diff against the previous tag's report.
 - Classify every new or still-open item in `UPSTREAM.md`: implemented / intentionally unsupported (reason) / deferred.
+- Make sure every deferred feature gap has an `upstream-parity` issue (no duplicates); close or update issues the sync resolves.
 - When a Swift rename is verified, add it to `ALIASES` in the script and to the deviations table.
 
 ## 4. Port
