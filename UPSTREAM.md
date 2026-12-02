@@ -31,7 +31,7 @@ Generate the inventory with:
 python3 Scripts/audit_python_surface.py --ref <tag> [--missing-only]
 ```
 
-On 2026-12-01 the Swift sources had name candidates for 173/192 items at `v0.1.48` and 178/303 at `v0.2.189` before the catch-up started (183/303 after the content block slice). Matches are review candidates, not verified parity.
+On 2026-12-02 the extended audit (exports split into types and functions, per-type field checks, `Literal` values) reported 368/439 items with Swift candidates at `v0.2.189`; the remaining misses are SessionStore and session mutation items tracked in issues. Matches are review candidates, not verified parity.
 
 ### Catch-up backlog: `v0.1.48` -> `v0.2.189`
 
