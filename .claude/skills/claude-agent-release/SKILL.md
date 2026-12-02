@@ -30,7 +30,7 @@ Do this before editing any release file. Follow [parity-check.md](references/par
 
 Follow the `release-new-version` skill for the generic mechanics, with these repository rules:
 
-- `CHANGELOG.md`: turn `## [Unreleased]` into `## [<version>] - <YYYY-MM-DD>` and leave a fresh empty `## [Unreleased]` above it. Start the section with one line naming the upstream tag and commit, and point remaining gaps to `UPSTREAM.md`. Group bullets under Added / Changed / Fixed / Maintenance, and end every bullet with its PR link (`[#123](https://github.com/ainame/swift-claud-agent/pull/123)`). Build bullets from merged PRs; resolve PR numbers for rebase-merged commits with `gh api repos/ainame/swift-claud-agent/commits/<sha>/pulls`.
+- `CHANGELOG.md`: turn `## [Unreleased]` into `## [<version>] - <YYYY-MM-DD>` and leave a fresh empty `## [Unreleased]` above it. Start the section with one line naming the upstream tag and commit, and point remaining gaps to `UPSTREAM.md`. Group bullets under Added / Changed / Fixed / Maintenance, and end every bullet with its PR link (`[#123](https://github.com/ainame/swift-claude-agent/pull/123)`). Build bullets from merged PRs; resolve PR numbers for rebase-merged commits with `gh api repos/ainame/swift-claude-agent/commits/<sha>/pulls`.
 - `README.md`: update the line "Version <version> tracks Claude Agent SDK for Python `v<version>` (commit `<sha>`)" and the SwiftPM snippet `from: "<version>"`.
 - `UPSTREAM.md`: set "Verified parity baseline" to the pin when the parity check passed, and add or update "Released as: `<version>`".
 - Leave `NOTICE` alone unless attribution changed.
@@ -39,7 +39,7 @@ Follow the `release-new-version` skill for the generic mechanics, with these rep
 ## 4. Tag and publish
 
 - `git tag -a <version> -m "<version>"` on the pushed release commit, then `git push origin <version>`. Never use a `v` prefix. Move an existing tag only after confirming it is wrong, and only with the user's approval.
-- `gh release create <version> --repo ainame/swift-claud-agent --title "<version>" --notes-file <section-file>`, using the new changelog section as the notes. Edit an existing release instead of creating a duplicate.
+- `gh release create <version> --repo ainame/swift-claude-agent --title "<version>" --notes-file <section-file>`, using the new changelog section as the notes. Edit an existing release instead of creating a duplicate.
 - Confirm `HEAD`, `origin/main` and `<version>^{}` resolve to the same commit, and report the release URL.
 
 ## 5. Report

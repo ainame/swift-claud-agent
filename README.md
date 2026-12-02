@@ -131,7 +131,7 @@ Session helpers are best-effort and follow the Python SDK behavior: missing sess
 
 ## Demo
 
-A minimal executable example lives in [Demo/Package.swift](/Users/ainame/ghq/github.com/ainame/swift-claude-agent/Demo/Package.swift) and [Demo/Sources/ClaudeAgentDemo/App.swift](/Users/ainame/ghq/github.com/ainame/swift-claude-agent/Demo/Sources/ClaudeAgentDemo/App.swift).
+A minimal executable example lives in [Demo/Package.swift](Demo/Package.swift) and [Demo/Sources/ClaudeAgentDemo/App.swift](Demo/Sources/ClaudeAgentDemo/App.swift).
 
 Run it with:
 
@@ -145,6 +145,6 @@ This repository is based on the OSS Python SDK and follows its license and attri
 
 This Swift package is released under the MIT License. Attribution for portions derived from the upstream Python SDK is included in `NOTICE`.
 
-- License: [LICENSE](/Users/ainame/ghq/github.com/ainame/swift-claude-agent/LICENSE)
-- Attribution: [NOTICE](/Users/ainame/ghq/github.com/ainame/swift-claude-agent/NOTICE)
+- License: [LICENSE](LICENSE)
+- Attribution: [NOTICE](NOTICE)
 - Upstream reference: [anthropics/claude-agent-sdk-python](https://github.com/anthropics/claude-agent-sdk-python)
