@@ -713,7 +713,7 @@ func makeTemporaryDirectory() -> URL {
     return url
 }
 
-private func withEnvironment<T>(
+func withEnvironment<T>(
     _ key: String,
     _ value: String,
     body: () async throws -> T
@@ -732,7 +732,7 @@ private func withEnvironment<T>(
     return try await body()
 }
 
-private func makeSessionProjectDirectory(configRoot: URL, projectPath: String) throws -> URL {
+func makeSessionProjectDirectory(configRoot: URL, projectPath: String) throws -> URL {
     let projectDir = configRoot
         .appendingPathComponent("projects", isDirectory: true)
         .appendingPathComponent(sanitizeSessionProjectPath(projectPath), isDirectory: true)
@@ -740,7 +740,7 @@ private func makeSessionProjectDirectory(configRoot: URL, projectPath: String) t
     return projectDir
 }
 
-private func writeSessionFile(
+func writeSessionFile(
     in projectDir: URL,
     sessionID: String,
     lines: [[String: Any]],

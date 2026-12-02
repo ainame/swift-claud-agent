@@ -588,6 +588,10 @@ public struct SDKSessionInfo: Sendable, Equatable {
     public let firstPrompt: String?
     public let gitBranch: String?
     public let cwd: String?
+    /// User-set session tag.
+    public let tag: String?
+    /// Creation time in milliseconds since epoch, from the first entry's timestamp.
+    public let createdAt: Int?
 
     public init(
         sessionID: String,
@@ -597,8 +601,12 @@ public struct SDKSessionInfo: Sendable, Equatable {
         customTitle: String? = nil,
         firstPrompt: String? = nil,
         gitBranch: String? = nil,
-        cwd: String? = nil
+        cwd: String? = nil,
+        tag: String? = nil,
+        createdAt: Int? = nil
     ) {
+        self.tag = tag
+        self.createdAt = createdAt
         self.sessionID = sessionID
         self.summary = summary
         self.lastModified = lastModified
@@ -620,20 +628,27 @@ public struct SessionTranscriptMessage: Sendable, Equatable {
     public let uuid: String
     public let sessionID: String
     public let message: JSONValue
+    /// For subagent messages: the parent session's Agent `tool_use` ID that
+    /// spawned the subagent. Always `nil` for top-level session messages.
     public let parentToolUseID: String?
+    /// For subagent messages: the agent ID of the subagent that spawned this
+    /// one, or `nil` when the main session spawned it.
+    public let parentAgentID: String?
 
     public init(
         type: SessionTranscriptMessageType,
         uuid: String,
         sessionID: String,
         message: JSONValue,
-        parentToolUseID: String? = nil
+        parentToolUseID: String? = nil,
+        parentAgentID: String? = nil
     ) {
         self.type = type
         self.uuid = uuid
         self.sessionID = sessionID
         self.message = message
         self.parentToolUseID = parentToolUseID
+        self.parentAgentID = parentAgentID
     }
 }
 

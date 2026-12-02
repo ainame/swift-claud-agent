@@ -11,9 +11,10 @@ private let sessionUUIDPattern = try! NSRegularExpression(pattern: "^[0-9a-fA-F-
 func listSessionsImpl(
     directory: String? = nil,
     limit: Int? = nil,
+    offset: Int = 0,
     includeWorktrees: Bool = true
 ) async -> [SDKSessionInfo] {
-    let projectDirectories: [(path: String?, url: URL)]
+    let targets: [(path: String?, url: URL)]
     if let directory {
         let canonical = canonicalizePath(directory)
         var urls: [URL] = []
@@ -27,15 +28,13 @@ func listSessionsImpl(
                 }
             }
         }
-        projectDirectories = urls.map { (canonical, $0) }
+        targets = urls.map { (canonical, $0) }
     } else {
-        let base = projectsDirectory()
-        let urls = (try? FileManager.default.contentsOfDirectory(at: base, includingPropertiesForKeys: nil)) ?? []
-        projectDirectories = urls.map { (nil, $0) }
+        targets = projectDirectories().map { (nil, $0) }
     }
 
     var sessions: [SDKSessionInfo] = []
-    for (path, projectDirectory) in projectDirectories {
+    for (path, projectDirectory) in targets {
         let projectSessions = await readSessions(from: projectDirectory, projectPath: path)
         sessions.append(contentsOf: projectSessions)
     }
@@ -48,11 +47,84 @@ func listSessionsImpl(
         deduped[session.sessionID] = session
     }
 
-    let sorted = deduped.values.sorted { $0.lastModified > $1.lastModified }
+    var sorted = deduped.values.sorted { $0.lastModified > $1.lastModified }
+    if offset > 0 {
+        sorted = Array(sorted.dropFirst(offset))
+    }
     if let limit, limit > 0 {
         return Array(sorted.prefix(limit))
     }
     return sorted
+}
+
+func getSessionInfoImpl(sessionID: String, directory: String? = nil) async -> SDKSessionInfo? {
+    guard isValidSessionUUID(sessionID) else { return nil }
+    let fileName = "\(sessionID).jsonl"
+
+    if let directory {
+        let canonical = canonicalizePath(directory)
+        if let projectDirectory = findProjectDirectory(for: canonical),
+           let info = parseSessionInfo(at: projectDirectory.appendingPathComponent(fileName), sessionID: sessionID, projectPath: canonical) {
+            return info
+        }
+        // Worktree fallback, matching getSessionMessages.
+        for worktree in await gitWorktreePaths(cwd: canonical) where worktree != canonical {
+            if let projectDirectory = findProjectDirectory(for: worktree),
+               let info = parseSessionInfo(at: projectDirectory.appendingPathComponent(fileName), sessionID: sessionID, projectPath: worktree) {
+                return info
+            }
+        }
+        return nil
+    }
+
+    for projectDirectory in projectDirectories() {
+        if let info = parseSessionInfo(at: projectDirectory.appendingPathComponent(fileName), sessionID: sessionID, projectPath: nil) {
+            return info
+        }
+    }
+    return nil
+}
+
+func listSubagentsImpl(sessionID: String, directory: String? = nil) async -> [String] {
+    guard isValidSessionUUID(sessionID),
+          let subagentsDirectory = await resolveSubagentsDirectory(sessionID: sessionID, directory: directory)
+    else {
+        return []
+    }
+    return collectAgentFiles(in: subagentsDirectory).map(\.agentID)
+}
+
+func getSubagentMessagesImpl(
+    sessionID: String,
+    agentID: String,
+    directory: String? = nil,
+    limit: Int? = nil,
+    offset: Int = 0
+) async -> [SessionTranscriptMessage] {
+    guard isValidSessionUUID(sessionID), !agentID.isEmpty,
+          let subagentsDirectory = await resolveSubagentsDirectory(sessionID: sessionID, directory: directory),
+          let match = collectAgentFiles(in: subagentsDirectory).first(where: { $0.agentID == agentID }),
+          let content = try? String(contentsOf: match.url, encoding: .utf8),
+          !content.isEmpty
+    else {
+        return []
+    }
+
+    // The `.meta.json` sidecar records which Agent tool_use (and, for nested
+    // subagents, which parent agent) spawned this subagent. Any problem
+    // reading it degrades to "no metadata".
+    let metadata = readAgentMetadataSidecar(transcriptURL: match.url)
+    let parentToolUseID = metadata?["toolUseId"]?.stringValue
+    let parentAgentID = metadata?["parentAgentId"]?.stringValue
+
+    let messages = buildSubagentChain(parseTranscriptEntries(content))
+        .filter { ["user", "assistant"].contains($0["type"]?.stringValue) }
+        .map { makeSessionTranscriptMessage($0, parentToolUseID: parentToolUseID, parentAgentID: parentAgentID) }
+    let sliced = offset > 0 ? Array(messages.dropFirst(offset)) : messages
+    if let limit, limit > 0 {
+        return Array(sliced.prefix(limit))
+    }
+    return sliced
 }
 
 func getSessionMessagesImpl(
@@ -67,7 +139,7 @@ func getSessionMessagesImpl(
 
     let entries = parseTranscriptEntries(content)
     let chain = buildConversationChain(entries)
-    let visible = chain.filter(isVisibleTranscriptEntry(_:)).map(makeSessionTranscriptMessage(_:))
+    let visible = chain.filter(isVisibleTranscriptEntry(_:)).map { makeSessionTranscriptMessage($0) }
 
     let sliced: ArraySlice<SessionTranscriptMessage>
     if offset > 0 {
@@ -90,6 +162,14 @@ private func claudeConfigHomeDirectory() -> URL {
 
 private func projectsDirectory() -> URL {
     claudeConfigHomeDirectory().appendingPathComponent("projects", isDirectory: true)
+}
+
+private func projectDirectories() -> [URL] {
+    let urls = (try? FileManager.default.contentsOfDirectory(
+        at: projectsDirectory(),
+        includingPropertiesForKeys: [.isDirectoryKey]
+    )) ?? []
+    return urls.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
 }
 
 private func canonicalizePath(_ path: String) -> String {
@@ -145,33 +225,73 @@ private func readSessions(from directory: URL, projectPath: String?) async -> [S
         guard url.pathExtension == "jsonl" else { return nil }
         let sessionID = url.deletingPathExtension().lastPathComponent
         guard isValidSessionUUID(sessionID) else { return nil }
-        guard let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
-        let text = String(decoding: data, as: UTF8.self)
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
-        let firstLine = lines.first.map(String.init) ?? ""
-        if firstLine.contains("\"isSidechain\": true") || firstLine.contains("\"isSidechain\":true") {
-            return nil
-        }
-        let customTitle = extractLastJSONStringField(from: text, key: "customTitle")
-        let firstPrompt = extractFirstPrompt(from: lines)
-        let summary = customTitle ?? extractLastJSONStringField(from: text, key: "summary") ?? firstPrompt
-        guard let summary, !summary.isEmpty else { return nil }
-
-        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-        let lastModified = Int((values?.contentModificationDate ?? .distantPast).timeIntervalSince1970 * 1000)
-        let fileSize = values?.fileSize ?? data.count
-
-        return SDKSessionInfo(
-            sessionID: sessionID,
-            summary: summary,
-            lastModified: lastModified,
-            fileSize: fileSize,
-            customTitle: customTitle,
-            firstPrompt: firstPrompt,
-            gitBranch: extractLastJSONStringField(from: text, key: "gitBranch"),
-            cwd: extractJSONStringField(from: firstLine, key: "cwd") ?? projectPath
-        )
+        return parseSessionInfo(at: url, sessionID: sessionID, projectPath: projectPath)
     }
+}
+
+/// Reads one session file's metadata. Returns `nil` for missing or empty
+/// files, sidechain sessions, and metadata-only sessions with no summary.
+private func parseSessionInfo(at url: URL, sessionID: String, projectPath: String?) -> SDKSessionInfo? {
+    guard let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
+    let text = String(decoding: data, as: UTF8.self)
+    let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+    let firstLine = lines.first.map(String.init) ?? ""
+    if firstLine.contains("\"isSidechain\": true") || firstLine.contains("\"isSidechain\":true") {
+        return nil
+    }
+
+    // A user-set title wins over an AI-generated one.
+    let customTitle = extractLastJSONStringField(from: text, key: "customTitle")
+        ?? extractLastJSONStringField(from: text, key: "aiTitle")
+    let firstPrompt = extractFirstPrompt(from: lines)
+    let summary = customTitle
+        ?? extractLastJSONStringField(from: text, key: "lastPrompt")
+        ?? extractLastJSONStringField(from: text, key: "summary")
+        ?? firstPrompt
+    guard let summary, !summary.isEmpty else { return nil }
+
+    // Only `{"type":"tag"}` lines carry the session tag; a bare scan would
+    // match tool inputs such as git or Docker tags.
+    let tag = lines.last(where: { $0.hasPrefix("{\"type\":\"tag\"") })
+        .flatMap { extractLastJSONStringField(from: String($0), key: "tag") }
+        .flatMap { $0.isEmpty ? nil : $0 }
+
+    let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+    let lastModified = Int((values?.contentModificationDate ?? .distantPast).timeIntervalSince1970 * 1000)
+    let fileSize = values?.fileSize ?? data.count
+
+    return SDKSessionInfo(
+        sessionID: sessionID,
+        summary: summary,
+        lastModified: lastModified,
+        fileSize: fileSize,
+        customTitle: customTitle,
+        firstPrompt: firstPrompt,
+        gitBranch: extractLastJSONStringField(from: text, key: "gitBranch"),
+        cwd: extractJSONStringField(from: firstLine, key: "cwd") ?? projectPath,
+        tag: tag,
+        createdAt: extractFirstJSONStringField(from: text, key: "timestamp").flatMap(parseISO8601Milliseconds)
+    )
+}
+
+private func extractFirstJSONStringField(from text: String, key: String) -> String? {
+    let pattern = "\"\(NSRegularExpression.escapedPattern(for: key))\"\\s*:\\s*\"([^\"]*)\""
+    guard let regex = try? NSRegularExpression(pattern: pattern),
+          let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+          let range = Range(match.range(at: 1), in: text)
+    else {
+        return nil
+    }
+    return decodeJSONStringLiteralContents(String(text[range]))
+}
+
+private func parseISO8601Milliseconds(_ value: String) -> Int? {
+    let withFraction = ISO8601DateFormatter()
+    withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    let plain = ISO8601DateFormatter()
+    plain.formatOptions = [.withInternetDateTime]
+    guard let date = withFraction.date(from: value) ?? plain.date(from: value) else { return nil }
+    return Int((date.timeIntervalSince1970 * 1000).rounded(.down))
 }
 
 private func extractJSONStringField(from text: String, key: String) -> String? {
@@ -231,21 +351,102 @@ private func extractFirstPrompt(from lines: [Substring]) -> String? {
 private typealias TranscriptEntry = [String: JSONValue]
 
 private func readSessionFile(sessionID: String, directory: String?) async -> String? {
+    guard let url = await resolveSessionFileURL(sessionID: sessionID, directory: directory) else { return nil }
+    return try? String(contentsOf: url, encoding: .utf8)
+}
+
+/// Finds the first non-empty `<sessionID>.jsonl`: in the project directory
+/// and its git worktrees when `directory` is given, otherwise in every
+/// project directory.
+private func resolveSessionFileURL(sessionID: String, directory: String?) async -> URL? {
     let fileName = "\(sessionID).jsonl"
-    if let directory, let projectDirectory = findProjectDirectory(for: canonicalizePath(directory)) {
+    func candidate(in projectDirectory: URL) -> URL? {
         let url = projectDirectory.appendingPathComponent(fileName)
-        return try? String(contentsOf: url, encoding: .utf8)
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        return size > 0 ? url : nil
     }
 
-    let base = projectsDirectory()
-    let projectDirectories = (try? FileManager.default.contentsOfDirectory(at: base, includingPropertiesForKeys: nil)) ?? []
-    for projectDirectory in projectDirectories {
-        let url = projectDirectory.appendingPathComponent(fileName)
-        if let content = try? String(contentsOf: url, encoding: .utf8) {
-            return content
+    if let directory {
+        let canonical = canonicalizePath(directory)
+        if let projectDirectory = findProjectDirectory(for: canonical), let found = candidate(in: projectDirectory) {
+            return found
+        }
+        for worktree in await gitWorktreePaths(cwd: canonical) where worktree != canonical {
+            if let projectDirectory = findProjectDirectory(for: worktree), let found = candidate(in: projectDirectory) {
+                return found
+            }
+        }
+        return nil
+    }
+
+    for projectDirectory in projectDirectories() {
+        if let found = candidate(in: projectDirectory) {
+            return found
         }
     }
     return nil
+}
+
+/// `<projectDir>/<sessionID>/subagents`, next to the session file.
+private func resolveSubagentsDirectory(sessionID: String, directory: String?) async -> URL? {
+    guard let sessionFile = await resolveSessionFileURL(sessionID: sessionID, directory: directory) else { return nil }
+    return sessionFile.deletingPathExtension().appendingPathComponent("subagents", isDirectory: true)
+}
+
+/// Recursively collects `agent-<id>.jsonl` files (they may be nested, for
+/// example under `workflows/<runId>/`), visiting entries in name order.
+private func collectAgentFiles(in directory: URL) -> [(agentID: String, url: URL)] {
+    guard let entries = try? FileManager.default.contentsOfDirectory(
+        at: directory,
+        includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey]
+    ) else {
+        return []
+    }
+    var results: [(agentID: String, url: URL)] = []
+    for url in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+        let name = url.lastPathComponent
+        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
+        if values?.isRegularFile == true, name.hasPrefix("agent-"), name.hasSuffix(".jsonl") {
+            results.append((String(name.dropFirst("agent-".count).dropLast(".jsonl".count)), url))
+        } else if values?.isDirectory == true {
+            results.append(contentsOf: collectAgentFiles(in: url))
+        }
+    }
+    return results
+}
+
+private func readAgentMetadataSidecar(transcriptURL: URL) -> [String: JSONValue]? {
+    let name = String(transcriptURL.lastPathComponent.dropLast(".jsonl".count)) + ".meta.json"
+    let url = transcriptURL.deletingLastPathComponent().appendingPathComponent(name)
+    guard let data = try? Data(contentsOf: url),
+          let value = try? JSONDecoder().decode(JSONValue.self, from: data)
+    else {
+        return nil
+    }
+    return value.objectValue
+}
+
+/// Subagent transcripts are linear: walk `parentUuid` links back from the
+/// last user/assistant entry.
+private func buildSubagentChain(_ entries: [TranscriptEntry]) -> [TranscriptEntry] {
+    var byUUID: [String: TranscriptEntry] = [:]
+    for entry in entries {
+        if let uuid = entry["uuid"]?.stringValue {
+            byUUID[uuid] = entry
+        }
+    }
+    guard let leaf = entries.last(where: { ["user", "assistant"].contains($0["type"]?.stringValue) }) else {
+        return []
+    }
+    var chain: [TranscriptEntry] = []
+    var seen = Set<String>()
+    var current: TranscriptEntry? = leaf
+    while let entry = current, let uuid = entry["uuid"]?.stringValue, !seen.contains(uuid) {
+        seen.insert(uuid)
+        chain.append(entry)
+        current = entry["parentUuid"]?.stringValue.flatMap { byUUID[$0] }
+    }
+    return chain.reversed()
 }
 
 private func parseTranscriptEntries(_ content: String) -> [TranscriptEntry] {
@@ -306,13 +507,18 @@ private func isVisibleTranscriptEntry(_ entry: TranscriptEntry) -> Bool {
     return true
 }
 
-private func makeSessionTranscriptMessage(_ entry: TranscriptEntry) -> SessionTranscriptMessage {
+private func makeSessionTranscriptMessage(
+    _ entry: TranscriptEntry,
+    parentToolUseID: String? = nil,
+    parentAgentID: String? = nil
+) -> SessionTranscriptMessage {
     SessionTranscriptMessage(
         type: entry["type"]?.stringValue == "user" ? .user : .assistant,
         uuid: entry["uuid"]?.stringValue ?? "",
         sessionID: entry["sessionId"]?.stringValue ?? "",
         message: entry["message"] ?? .null,
-        parentToolUseID: nil
+        parentToolUseID: parentToolUseID,
+        parentAgentID: parentAgentID
     )
 }
 

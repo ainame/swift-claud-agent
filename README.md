@@ -37,7 +37,7 @@ Supported today:
 - in-process SDK MCP servers
 - typed MCP status, server info and context usage APIs
 - skills, task budgets, strict MCP config, verbatim prompts and truncating resume options
-- typed session listing and transcript helpers
+- typed session listing, session info, transcript and subagent transcript helpers
 
 Some protocol areas remain intentionally flexible because the upstream wire format is open-ended:
 
