@@ -189,4 +189,23 @@ struct OptionsEncodingTests {
         }
         #expect(messages.count == 2)
     }
+
+    @Test
+    func rawLineSeparatorsInsideJSONDoNotSplitLines() async throws {
+        let fixture = try #require(mockClaudeCLIPath())
+        let options = ClaudeAgentOptions(
+            cliPath: fixture,
+            env: ["MOCK_RAW_UNICODE": "1", "MOCK_RESULT_AFTER_ASSISTANT": "1"],
+            skipVersionCheck: true
+        )
+        var messages: [Message] = []
+        for try await message in ClaudeAgent.query(prompt: "a\u{2028}b\u{2029}c", options: options) {
+            messages.append(message)
+        }
+        guard case let .assistant(assistant)? = messages.first else {
+            Issue.record("Expected assistant message, got \(messages)")
+            return
+        }
+        #expect(assistant.content == [.text(TextBlock(text: "echo: a\u{2028}b\u{2029}c"))])
+    }
 }

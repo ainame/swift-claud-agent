@@ -206,13 +206,10 @@ private func gitWorktreePaths(cwd: String) async -> [String] {
             output: .string(limit: 131_072),
             error: .discarded
         )
-        guard
-            result.terminationStatus.isSuccess,
-            let output = result.standardOutput
-        else {
+        guard result.terminationStatus.isSuccess else {
             return []
         }
-        return output.split(separator: "\n").compactMap {
+        return result.standardOutput.split(separator: "\n").compactMap {
             $0.hasPrefix("worktree ") ? String($0.dropFirst("worktree ".count)) : nil
         }
     } catch {
