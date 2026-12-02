@@ -40,6 +40,11 @@ These instructions apply to the entire repository.
 - Run `python3 Scripts/audit_python_surface.py --ref <tag>` and classify every reported item in `UPSTREAM.md` as implemented, intentionally unsupported, or deferred.
 - `UPSTREAM.md` is the canonical record of the vendored pin, verified parity baseline, backlog and intentional deviations. When the pin or baseline changes, update `UPSTREAM.md`, `README.md` and `CHANGELOG.md` together. Change `NOTICE` only when attribution requirements change.
 
+## Versioning
+
+- Release versions match the vendored upstream Python SDK release (`v0.2.189` ships as `0.2.189`).
+- Release only from the latest `main` after sync PRs merge, with a `Prepare <version> release` commit, a tag without a `v` prefix, and a GitHub release built from the changelog section.
+
 ## Verification
 
 - Run `swift test` for behavior changes.

@@ -43,12 +43,15 @@ Sync this Swift port against the OSS Claude Agent SDK for Python, then update co
 6. **Refresh metadata in the same change.**
    - Keep the submodule pointer, `UPSTREAM.md` and `CHANGELOG.md` aligned. See [sync-checklist.md](references/sync-checklist.md) for the fields.
    - `UPSTREAM.md` distinguishes the vendored pin from the verified parity baseline. Advance the verified parity baseline only when the audit for that release has no unclassified items.
-   - Update `README.md` when supported features or the recorded baseline change. Update `NOTICE` only when legal attribution changes.
+   - Update `README.md` when supported features or the recorded baseline change, including the line "Version <x> tracks Claude Agent SDK for Python <x>". Update `NOTICE` only when legal attribution changes.
+   - Add `CHANGELOG.md` entries under `## [Unreleased]`, each ending with a link to its PR.
 7. **Verify.** Run `swift test` (and `swift build` for substantial work). Build `Demo` when the public API changes. Report pending or unavailable checks honestly.
 8. **Ship.**
    - Commit each meaningful change. Push the branch and open a PR whenever the run changed the repository, including metadata-only and workflow-only changes.
    - If push or PR creation is blocked, keep the local commits and report the exact blocker.
-   - After the PR merges and the user asks for a release, use the `release-new-version` skill from latest `main`; tags have no `v` prefix.
+   - Release versions match the vendored upstream release: syncing to `v0.2.189` ships as `0.2.189` (tag without `v`). When a release spans several sync PRs, release once after the last one merges.
+   - After the sync PRs merge, release from the latest `main` with the `release-new-version` skill: commit `Prepare <version> release` (turn `## [Unreleased]` into `## [<version>] - <date>` with PR-linked bullets and update the README version line), tag `<version>`, push, and publish the GitHub release. Never tag a topic branch or a pre-merge commit.
+   - If a sync only closes gaps without moving the pin, do not invent a new upstream-matching version; ask the user how to version it.
 9. **Report.** State the release tag and commit, the parity target (Python SDK), what was ported, which metadata files changed, the remaining backlog, and whether second-agent support actually ran.
 
 ## Practical commands
