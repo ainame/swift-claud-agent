@@ -34,6 +34,15 @@ Vendored upstream: Claude Agent SDK for Python `v0.2.189` (`6c1b03f920981a5e93ef
 - Exhaustive `switch` statements over `PermissionMode`, `EffortLevel` and `SystemPromptConfiguration` must handle the new cases.
 - Unknown top-level message types are skipped, as before; `rate_limit_event` and `conversation_reset` are no longer dropped.
 
+### Fixed
+
+- `query()` with hooks, `canUseTool` or SDK MCP servers no longer closes stdin at the first result while background agents (`local_agent`, `local_workflow`) are still running or the CLI reports `session_state_changed` work; the 60-second stdin close timeout is replaced by upstream's run tracking and `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` ceiling.
+- `control_cancel_request` now cancels the in-flight hook, permission or SDK MCP handler; control requests are handled concurrently like upstream.
+- Non-JSON lines on the CLI's stdout (for example `[SandboxDebug]`) are skipped instead of failing the stream.
+- A connected client no longer hangs in `receiveMessages()` when the CLI exits while stdin is still open.
+- **Migration:** `SandboxIgnoreViolations` is now `[String: [String]]` (command pattern to violation substrings), matching the CLI schema, instead of `file` / `network` lists.
+- The obsolete `CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING` variable is no longer set; `CLAUDE_CODE_SDK_READS_SESSION_STATE=1` is set unless the caller provides it.
+
 ### Maintenance
 
 - Restored the upstream sync workflow as a repository skill (`.claude/skills/claude-agent-upstream-sync`) with a surface audit script (`Scripts/audit_python_surface.py`) and a helper for reading the TypeScript SDK type definitions as a secondary reference.

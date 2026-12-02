@@ -167,4 +167,26 @@ struct OptionsEncodingTests {
         let capture = try await run { $0.clientApp = "my-app/1.0.0" }
         #expect(capture.env["CLAUDE_AGENT_SDK_CLIENT_APP"] == .string("my-app/1.0.0"))
     }
+
+    @Test
+    func encodesIgnoreViolationsAsPatternMap() throws {
+        let settings = SandboxSettings(ignoreViolations: ["*": ["/usr/bin"], "git push": ["ssh"]])
+        let object = try #require(settings.jsonObject["ignoreViolations"] as? [String: [String]])
+        #expect(object == ["*": ["/usr/bin"], "git push": ["ssh"]])
+    }
+
+    @Test
+    func skipsNonJSONStdoutLines() async throws {
+        let fixture = try #require(mockClaudeCLIPath())
+        let options = ClaudeAgentOptions(
+            cliPath: fixture,
+            env: ["MOCK_STDOUT_NOISE": "1", "MOCK_RESULT_AFTER_ASSISTANT": "1"],
+            skipVersionCheck: true
+        )
+        var messages: [Message] = []
+        for try await message in ClaudeAgent.query(prompt: "noise", options: options) {
+            messages.append(message)
+        }
+        #expect(messages.count == 2)
+    }
 }

@@ -53,7 +53,8 @@ Ranked by user impact (I) and effort (E), 1-10. Items are **deferred** until a s
 
 ### Known issues found during review
 
-- Pre-existing: when a connected `ClaudeAgentClient` keeps stdin open and the CLI exits on its own, the subprocess task keeps waiting for input, so `receiveMessages()` does not finish (and does not surface `.resultError` / `.processExited`) until `disconnect()` or `finishInput()` is called. Needs a stdin-cancellation fix in `ClaudeAgentProcess.start()`.
+- Fixed (2026-12-02): a connected client no longer hangs when the CLI exits while stdin is open; stdin is finished once stdout closes.
+- Parity check (2026-12-02) found behavior gaps from upstream 0.2.127-0.2.177 (stdin closed with background tasks in flight, `control_cancel_request`, non-JSON stdout lines, `ignoreViolations` schema, obsolete fine-grained streaming env); all fixed. Remaining feature gaps are tracked as GitHub issues labeled `upstream-parity`.
 - `ClaudeAgentError.resultError` carries the parsed `ResultMessage`, so result fields this SDK does not model are not exposed (upstream `ResultError.data` keeps the raw payload).
 
 ### TypeScript-only candidates

@@ -85,7 +85,11 @@ actor StderrBuffer {
 
 actor ClaudeAgentProcess {
     private static let minimumCLIVersion = "2.0.0"
-    private static let inputCloseTimeoutNanoseconds: UInt64 = 60_000_000_000
+    /// Task types that keep the run open until they reach a terminal status.
+    static let deferringTaskTypes: Set<String> = ["local_agent", "local_workflow"]
+    /// Default for `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` (10 minutes).
+    static let defaultRunEndCeilingMS = 600_000
+    private static let maxRunEndCeilingMS = Int(Int32.max)
 
     private let options: ClaudeAgentOptions
     private let relay: MessageRelay
@@ -96,8 +100,19 @@ actor ClaudeAgentProcess {
     private var requestCounter = 0
     private var hookCallbacks: [String: HookCallback] = [:]
     private var pendingControlResponses: [String: CheckedContinuation<[String: JSONValue], Error>] = [:]
-    private var firstResultSeen = false
-    private var firstResultWaiters: [CheckedContinuation<Void, Never>] = []
+    // Run tracking: a result ends one turn, not necessarily the run. Stdin
+    // stays open while hooks, `canUseTool` or SDK MCP servers may still need
+    // control responses (background agents, follow-up turns they wake).
+    private var runEnded = false
+    private var runFinal = false
+    private var runEndWaiters: [CheckedContinuation<Void, Never>] = []
+    private var resultReceived = false
+    private var turnInProgress = false
+    private var sessionState: String?
+    private var inflightTasks: Set<String> = []
+    private var runEndCeilingTask: Task<Void, Never>?
+    private var runEndCeilingGeneration = 0
+    private var inflightControlRequests: [String: Task<Void, Never>] = [:]
     private var initializationResult: ServerInfo?
     /// The latest result when it reported `is_error`; cleared once the
     /// conversation moves on. Used to turn the CLI's deliberate non-zero exit
@@ -155,6 +170,9 @@ actor ClaudeAgentProcess {
                         for try await line in standardOutput.lines() {
                             try await self.handleOutputLine(line)
                         }
+                        // stdout closed: the CLI is exiting, so stop waiting for
+                        // input that can no longer be delivered.
+                        await self.input.finish()
                     }
 
                     group.addTask {
@@ -187,6 +205,10 @@ actor ClaudeAgentProcess {
     }
 
     func send(prompt: String, sessionID: String = "") async throws {
+        // Each prompt owes a run of its own, result included.
+        reopenRun()
+        resultReceived = false
+        clearRunEndCeiling()
         var payload: [String: Any?] = [
             "type": "user",
             "session_id": sessionID,
@@ -202,10 +224,16 @@ actor ClaudeAgentProcess {
         try await writeJSONObject(payload)
     }
 
-    func finishInput(waitForFirstResultIfNeeded: Bool = false) async throws {
-        if waitForFirstResultIfNeeded, requiresBidirectionalInputHold {
-            await waitForFirstResult(timeoutNanoseconds: Self.inputCloseTimeoutNanoseconds)
+    /// Closes stdin. With `waitForRunEnd`, first waits until the run is over
+    /// when the CLI may still send control requests: the CLI reports `idle`
+    /// after a result, or (for CLIs without session state) a result arrives
+    /// with no tracked background task in flight, or the process exits.
+    func finishInput(waitForRunEnd: Bool = false) async throws {
+        if waitForRunEnd, requiresBidirectionalInputHold {
+            await waitForRunEndSignal()
         }
+        runFinal = true
+        clearRunEndCeiling()
         await input.finish()
     }
 
@@ -329,7 +357,12 @@ actor ClaudeAgentProcess {
         )
     }
 
-    private func handleOutputLine(_ line: String) async throws {
+    private func handleOutputLine(_ rawLine: String) async throws {
+        // Some CLI builds print non-JSON diagnostics (e.g. `[SandboxDebug]`)
+        // to stdout; skip them. A line that looks like JSON but fails to parse
+        // is still an error.
+        let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard line.hasPrefix("{") else { return }
         let json = try parseJSONObject(line)
         guard let type = json["type"]?.stringValue else {
             throw ClaudeAgentError.invalidMessage("missing type field")
@@ -338,29 +371,193 @@ actor ClaudeAgentProcess {
         switch type {
         case "control_response":
             try handleControlResponse(json)
+            return
         case "control_request":
-            try await handleIncomingControlRequest(json)
+            spawnControlRequestHandler(json)
+            return
         case "control_cancel_request":
-            break
-        case "result":
-            markFirstResult()
-            if let message = try MessageParser.parse(line: line) {
-                if case let .result(result) = message {
-                    lastErrorResult = result.isError ? result : nil
-                }
-                await relay.yield(message)
+            // The CLI abandoned this request: cancel the handler and send no response.
+            if let requestID = json["request_id"]?.stringValue,
+               let handler = inflightControlRequests.removeValue(forKey: requestID) {
+                handler.cancel()
             }
+            return
         default:
-            // Any other conversation message means a later crash is not the
-            // expected exit after an error result. `session_state_changed` is
-            // only a state marker and does not count.
-            if !(type == "system" && json["subtype"]?.stringValue == "session_state_changed") {
-                lastErrorResult = nil
+            break
+        }
+
+        let subtype = json["subtype"]?.stringValue
+        if type == "system" {
+            let hadTasksInFlight = !inflightTasks.isEmpty
+            trackTaskLifecycle(json)
+            if hadTasksInFlight, inflightTasks.isEmpty {
+                rearmRunEndCeilingBetweenTurns()
             }
-            if let message = try MessageParser.parse(line: line) {
-                await relay.yield(message)
+            if subtype == "session_state_changed" {
+                onSessionState(json["state"]?.stringValue)
+                // Frames sent only because the SDK asked for session state.
+                if json["sdk_host_only"]?.boolValue == true {
+                    return
+                }
             }
         }
+
+        if type == "result" {
+            resultReceived = true
+            turnInProgress = false
+            if sessionState == nil || sessionState == "idle" || !requiresBidirectionalInputHold {
+                maybeEndRun()
+            } else if sessionState != "requires_action" {
+                armRunEndCeiling()
+            }
+        } else if !(type == "system" && subtype == "session_state_changed") {
+            // Any other conversation message means a later crash is not the
+            // expected exit after an error result.
+            lastErrorResult = nil
+            if (type == "assistant" || type == "stream_event"), json["parent_tool_use_id"]?.stringValue == nil {
+                turnInProgress = true
+                reopenRun()
+                clearRunEndCeiling()
+            }
+        }
+
+        if let message = try MessageParser.parse(line: line) {
+            if case let .result(result) = message {
+                lastErrorResult = result.isError ? result : nil
+            }
+            await relay.yield(message)
+        }
+    }
+
+    private func spawnControlRequestHandler(_ json: [String: JSONValue]) {
+        let requestID = json["request_id"]?.stringValue
+        let handler = Task {
+            try? await self.handleIncomingControlRequest(json)
+            if let requestID {
+                self.controlRequestFinished(requestID)
+            }
+        }
+        if let requestID {
+            inflightControlRequests[requestID] = handler
+        }
+    }
+
+    private func controlRequestFinished(_ requestID: String) {
+        inflightControlRequests.removeValue(forKey: requestID)
+    }
+
+    // MARK: Run tracking
+
+    private func trackTaskLifecycle(_ json: [String: JSONValue]) {
+        guard let taskID = json["task_id"]?.stringValue, !taskID.isEmpty else { return }
+        switch json["subtype"]?.stringValue {
+        case "task_started":
+            if let taskType = json["task_type"]?.stringValue, Self.deferringTaskTypes.contains(taskType) {
+                inflightTasks.insert(taskID)
+            }
+        case "task_notification":
+            inflightTasks.remove(taskID)
+        case "task_updated":
+            if let status = json["patch"]?.objectValue?["status"]?.stringValue, terminalTaskStatuses.contains(status) {
+                inflightTasks.remove(taskID)
+            }
+        default:
+            break
+        }
+    }
+
+    private func onSessionState(_ state: String?) {
+        sessionState = state
+        if state == "idle" {
+            if resultReceived {
+                maybeEndRun()
+            }
+            return
+        }
+        // Work taken up after the run ended (a finished background task woke
+        // the CLI) reopens the run until the next `idle`.
+        reopenRun()
+        if state == "requires_action" {
+            clearRunEndCeiling()
+        } else {
+            rearmRunEndCeilingBetweenTurns()
+        }
+    }
+
+    private func maybeEndRun() {
+        // Tracked background tasks may still need hook or SDK MCP responses.
+        guard inflightTasks.isEmpty else { return }
+        endRun()
+    }
+
+    private func endRun() {
+        clearRunEndCeiling()
+        runEnded = true
+        let waiters = runEndWaiters
+        runEndWaiters.removeAll()
+        for waiter in waiters {
+            waiter.resume()
+        }
+    }
+
+    private func reopenRun() {
+        if runEnded, !runFinal {
+            runEnded = false
+        }
+    }
+
+    private func waitForRunEndSignal() async {
+        if runEnded {
+            return
+        }
+        await withCheckedContinuation { continuation in
+            runEndWaiters.append(continuation)
+        }
+    }
+
+    /// Bounds the wait between turns while the CLI still reports work, like
+    /// the CLI's own `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`.
+    private func armRunEndCeiling() {
+        clearRunEndCeiling()
+        let ceilingMS = runEndCeilingMS()
+        guard ceilingMS > 0, !runEnded, !runFinal, !turnInProgress, requiresBidirectionalInputHold else {
+            return
+        }
+        let generation = runEndCeilingGeneration
+        runEndCeilingTask = Task {
+            try? await Task.sleep(nanoseconds: UInt64(min(ceilingMS, Self.maxRunEndCeilingMS)) * 1_000_000)
+            guard !Task.isCancelled else { return }
+            self.runEndCeilingFired(generation: generation)
+        }
+    }
+
+    private func runEndCeilingFired(generation: Int) {
+        guard generation == runEndCeilingGeneration else { return }
+        runEndCeilingTask = nil
+        // A tracked background agent is never cut off; the ceiling restarts once it settles.
+        guard inflightTasks.isEmpty else { return }
+        endRun()
+    }
+
+    private func rearmRunEndCeilingBetweenTurns() {
+        if resultReceived, let state = sessionState, state != "idle", state != "requires_action" {
+            armRunEndCeiling()
+        }
+    }
+
+    private func clearRunEndCeiling() {
+        runEndCeilingGeneration += 1
+        runEndCeilingTask?.cancel()
+        runEndCeilingTask = nil
+    }
+
+    /// `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` as the CLI will see it; `0` means no limit.
+    private func runEndCeilingMS() -> Int {
+        let raw = options.env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"]
+            ?? ProcessInfo.processInfo.environment["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"]
+        guard let raw else { return Self.defaultRunEndCeilingMS }
+        guard let value = Int(raw), value >= 0 else { return Self.defaultRunEndCeilingMS }
+        return value
     }
 
     private func handleControlResponse(_ json: [String: JSONValue]) throws {
@@ -615,48 +812,15 @@ actor ClaudeAgentProcess {
         return "req_\(requestCounter)_\(suffix)"
     }
 
-    private func waitForFirstResult(timeoutNanoseconds: UInt64) async {
-        if firstResultSeen {
-            return
-        }
-
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask {
-                await self.waitForFirstResultSignal()
-            }
-            group.addTask {
-                try? await Task.sleep(nanoseconds: timeoutNanoseconds)
-            }
-            await group.next()
-            group.cancelAll()
-        }
-    }
-
-    private func waitForFirstResultSignal() async {
-        if firstResultSeen {
-            return
-        }
-        await withCheckedContinuation { continuation in
-            firstResultWaiters.append(continuation)
-        }
-    }
-
-    private func markFirstResult() {
-        firstResultSeen = true
-        let waiters = firstResultWaiters
-        firstResultWaiters.removeAll()
-        for waiter in waiters {
-            waiter.resume()
-        }
-    }
-
     private func failPendingRequestsIfNeeded(_ error: Error?) {
         let pending = pendingControlResponses
         pendingControlResponses.removeAll()
         for (_, continuation) in pending {
             continuation.resume(throwing: error ?? ClaudeAgentError.processNotRunning)
         }
-        markFirstResult()
+        // The process is gone: the run is over for good.
+        runFinal = true
+        endRun()
     }
 
     private func resolveExecutable() throws -> Executable {
@@ -882,9 +1046,6 @@ actor ClaudeAgentProcess {
         var updates: [Environment.Key: String?] = [
             "CLAUDE_CODE_ENTRYPOINT": "sdk-swift",
         ]
-        if options.includePartialMessages {
-            updates["CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING"] = "1"
-        }
         if options.enableFileCheckpointing {
             updates["CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING"] = "true"
         }
@@ -900,6 +1061,13 @@ actor ClaudeAgentProcess {
         updates["CLAUDE_AGENT_SDK_DERIVED_CLIENT_APP"] = nil as String?
         if let clientApp = options.clientApp {
             updates["CLAUDE_AGENT_SDK_CLIENT_APP"] = clientApp
+        }
+        // Ask the CLI for session_state_changed frames to tell when the run is
+        // over, unless the caller set the variable (in any case) themselves.
+        let inherited = ProcessInfo.processInfo.environment.keys
+        if !(options.env.keys.contains { $0.uppercased() == "CLAUDE_CODE_SDK_READS_SESSION_STATE" }
+            || inherited.contains { $0.uppercased() == "CLAUDE_CODE_SDK_READS_SESSION_STATE" }) {
+            updates["CLAUDE_CODE_SDK_READS_SESSION_STATE"] = "1"
         }
         environment = environment.updating(updates)
         return environment

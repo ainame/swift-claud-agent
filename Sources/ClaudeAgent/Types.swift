@@ -462,22 +462,9 @@ public enum SandboxNetworkConfig: Sendable, Codable, Equatable {
     }
 }
 
-public struct SandboxIgnoreViolations: Sendable, Codable, Equatable {
-    public let file: [String]?
-    public let network: [String]?
-
-    public init(file: [String]? = nil, network: [String]? = nil) {
-        self.file = file
-        self.network = network
-    }
-
-    var jsonObject: [String: Any] {
-        var result: [String: Any] = [:]
-        if let file { result["file"] = file }
-        if let network { result["network"] = network }
-        return result
-    }
-}
+/// Sandbox violations to leave unreported: a command pattern (`"*"` for every
+/// command) mapped to substrings of the violation text.
+public typealias SandboxIgnoreViolations = [String: [String]]
 
 public struct SandboxSettings: Sendable, Codable, Equatable {
     public let enabled: Bool?
@@ -513,7 +500,7 @@ public struct SandboxSettings: Sendable, Codable, Equatable {
         if let excludedCommands { result["excludedCommands"] = excludedCommands }
         if let allowUnsandboxedCommands { result["allowUnsandboxedCommands"] = allowUnsandboxedCommands }
         if let network { result["network"] = network.jsonObject }
-        if let ignoreViolations { result["ignoreViolations"] = ignoreViolations.jsonObject }
+        if let ignoreViolations { result["ignoreViolations"] = ignoreViolations }
         if let enableWeakerNestedSandbox { result["enableWeakerNestedSandbox"] = enableWeakerNestedSandbox }
         return result
     }

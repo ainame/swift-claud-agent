@@ -480,7 +480,8 @@ func commandLineAndInitializePayloadEncodeParityOptions() async throws {
     #expect(schemaJSON["properties"]?.objectValue?["answer"]?.objectValue?["type"]?.stringValue == "string")
 
     #expect(env["CLAUDE_CODE_ENTRYPOINT"]?.stringValue == "sdk-swift")
-    #expect(env["CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING"]?.stringValue == "1")
+    #expect(env["CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING"] == nil)
+    #expect(env["CLAUDE_CODE_SDK_READS_SESSION_STATE"]?.stringValue == "1")
     #expect(env["CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING"]?.stringValue == "true")
     #expect(env["PWD"]?.stringValue == workspace.path)
 
