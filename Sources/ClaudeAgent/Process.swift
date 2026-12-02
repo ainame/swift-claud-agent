@@ -1347,12 +1347,7 @@ actor ClaudeAgentProcess {
 
     #if canImport(Darwin) || canImport(Glibc)
     private func resolveUserID(username: String) throws -> uid_t {
-        guard let cString = username.cString(using: .utf8) else {
-            throw ClaudeAgentError.invalidMessage("Invalid username")
-        }
-        guard let pwd = cString.withUnsafeBufferPointer({ buffer in
-            getpwnam(buffer.baseAddress)
-        }) else {
+        guard let pwd = getpwnam(username) else {
             throw ClaudeAgentError.invalidMessage("Unknown user: \(username)")
         }
         return pwd.pointee.pw_uid

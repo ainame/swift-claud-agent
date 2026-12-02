@@ -1159,7 +1159,7 @@ public enum JSONValue: Sendable, Equatable, Codable {
         case let value as String:
             self = .string(value)
         case let value as NSNumber:
-            if CFGetTypeID(value) == CFBooleanGetTypeID() {
+            if Self.isBoolean(value) {
                 self = .bool(value.boolValue)
             } else {
                 self = .number(value.doubleValue)
@@ -1173,6 +1173,17 @@ public enum JSONValue: Sendable, Equatable, Codable {
         default:
             throw ClaudeAgentError.invalidJSONLine("Unsupported JSON type: \(type(of: value))")
         }
+    }
+
+    /// JSONSerialization hands back booleans as NSNumber. Darwin tags them
+    /// as CFBoolean; swift-corelibs-foundation (Linux) has no CF type IDs, so
+    /// fall back to the `c` (char) encoding it uses for Bool-backed numbers.
+    private static func isBoolean(_ number: NSNumber) -> Bool {
+        #if canImport(Darwin)
+        return CFGetTypeID(number) == CFBooleanGetTypeID()
+        #else
+        return String(cString: number.objCType) == "c"
+        #endif
     }
 
     public var stringValue: String? {
