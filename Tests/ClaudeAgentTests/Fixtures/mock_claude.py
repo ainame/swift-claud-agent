@@ -50,6 +50,10 @@ def main():
         )
     )
 
+    if os.environ.get("MOCK_STDOUT_NOISE") == "1":
+        sys.stdout.write("[SandboxDebug] not json\n\n")
+        sys.stdout.flush()
+
     turns = 0
     session_id = "mock-session"
     hook_callback_id = None
