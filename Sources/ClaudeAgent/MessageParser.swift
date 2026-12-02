@@ -29,7 +29,21 @@ enum MessageParser {
             return .result(try parseResultMessage(json))
         case "stream_event":
             return .streamEvent(try parseStreamEvent(json))
+        case "rate_limit_event":
+            return .rateLimit(try parseRateLimitEvent(json))
+        case "conversation_reset":
+            guard
+                let newConversationID = json["new_conversation_id"]?.stringValue,
+                let uuid = json["uuid"]?.stringValue,
+                let sessionID = json["session_id"]?.stringValue
+            else {
+                throw ClaudeAgentError.invalidMessage("conversation_reset missing required fields")
+            }
+            return .conversationReset(
+                ConversationResetMessage(newConversationID: newConversationID, uuid: uuid, sessionID: sessionID)
+            )
         default:
+            // Forward-compatible: newer CLIs may emit message types this SDK does not know.
             return nil
         }
     }
@@ -55,7 +69,8 @@ enum MessageParser {
             content: content,
             uuid: json["uuid"]?.stringValue,
             parentToolUseID: json["parent_tool_use_id"]?.stringValue,
-            toolUseResult: json["tool_use_result"]
+            toolUseResult: json["tool_use_result"],
+            origin: MessageOrigin(json: json["origin"])
         )
     }
 
@@ -72,7 +87,14 @@ enum MessageParser {
             content: try parseContentBlocks(blocks),
             model: model,
             parentToolUseID: json["parent_tool_use_id"]?.stringValue,
-            error: json["error"]?.stringValue.flatMap(AssistantMessageError.init(rawValue:))
+            error: json["error"]?.stringValue.flatMap(AssistantMessageError.init(rawValue:)),
+            usage: message["usage"]?.objectValue,
+            messageID: message["id"]?.stringValue,
+            stopReason: message["stop_reason"]?.stringValue,
+            sessionID: json["session_id"]?.stringValue,
+            uuid: json["uuid"]?.stringValue,
+            userMessageUUID: json["user_message_uuid"]?.stringValue,
+            userMessageUUIDs: json["user_message_uuids"]?.stringArrayValue
         )
     }
 
@@ -83,6 +105,33 @@ enum MessageParser {
         )
 
         switch system.subtype {
+        case "hook_started", "hook_response":
+            let hookEventName = json["hook_event"]?.stringValue
+                ?? json["hook_name"]?.stringValue
+                ?? json["hook_event_name"]?.stringValue
+                ?? ""
+            return .hookEvent(
+                HookEventMessage(
+                    subtype: system.subtype,
+                    hookEventName: hookEventName,
+                    sessionID: json["session_id"]?.stringValue,
+                    uuid: json["uuid"]?.stringValue,
+                    raw: system
+                )
+            )
+        case "task_updated":
+            // Parsed defensively like upstream: a lifecycle patch must never fail to decode.
+            let patch = json["patch"]?.objectValue ?? [:]
+            return .taskUpdated(
+                TaskUpdatedMessage(
+                    taskID: json["task_id"]?.stringValue ?? "",
+                    patch: patch,
+                    status: patch["status"]?.stringValue.map(TaskUpdatedStatus.init(rawValue:)),
+                    sessionID: json["session_id"]?.stringValue,
+                    uuid: json["uuid"]?.stringValue,
+                    raw: system
+                )
+            )
         case "task_started":
             guard
                 let taskID = json["task_id"]?.stringValue,
@@ -194,7 +243,70 @@ enum MessageParser {
             totalCostUSD: json["total_cost_usd"]?.numberValue,
             usage: json["usage"]?.objectValue,
             result: json["result"]?.stringValue,
-            structuredOutput: json["structured_output"]
+            structuredOutput: json["structured_output"],
+            modelUsage: json["modelUsage"]?.objectValue?.compactMapValues { $0.objectValue.map(ModelUsage.init) },
+            permissionDenials: json["permission_denials"]?.arrayValue,
+            deferredToolUse: try parseDeferredToolUse(json["deferred_tool_use"]),
+            errors: normalizedResultErrors(json["errors"]),
+            apiErrorStatus: json["api_error_status"]?.intValue,
+            uuid: json["uuid"]?.stringValue,
+            terminalReason: json["terminal_reason"]?.stringValue,
+            origin: MessageOrigin(json: json["origin"]),
+            userMessageUUID: json["user_message_uuid"]?.stringValue,
+            userMessageUUIDs: json["user_message_uuids"]?.stringArrayValue
+        )
+    }
+
+    /// Accepts a list of strings or a bare string; drops non-string and blank entries.
+    private static func normalizedResultErrors(_ value: JSONValue?) -> [String]? {
+        let values: [JSONValue]
+        switch value {
+        case .string(let text)?:
+            values = [.string(text)]
+        case .array(let array)?:
+            values = array
+        default:
+            return nil
+        }
+        return values.compactMap { $0.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    private static func parseDeferredToolUse(_ value: JSONValue?) throws -> DeferredToolUse? {
+        guard let value, value != .null else { return nil }
+        guard
+            let object = value.objectValue,
+            let id = object["id"]?.stringValue,
+            let name = object["name"]?.stringValue,
+            let input = object["input"]?.objectValue
+        else {
+            throw ClaudeAgentError.invalidMessage("deferred_tool_use missing required fields")
+        }
+        return DeferredToolUse(id: id, name: name, input: input)
+    }
+
+    private static func parseRateLimitEvent(_ json: [String: JSONValue]) throws -> RateLimitEvent {
+        guard
+            let info = json["rate_limit_info"]?.objectValue,
+            let status = info["status"]?.stringValue,
+            let uuid = json["uuid"]?.stringValue,
+            let sessionID = json["session_id"]?.stringValue
+        else {
+            throw ClaudeAgentError.invalidMessage("rate_limit_event missing required fields")
+        }
+        return RateLimitEvent(
+            rateLimitInfo: RateLimitInfo(
+                status: RateLimitStatus(rawValue: status),
+                resetsAt: info["resetsAt"]?.intValue,
+                rateLimitType: info["rateLimitType"]?.stringValue.map(RateLimitType.init(rawValue:)),
+                utilization: info["utilization"]?.numberValue,
+                overageStatus: info["overageStatus"]?.stringValue.map(RateLimitStatus.init(rawValue:)),
+                overageResetsAt: info["overageResetsAt"]?.intValue,
+                overageDisabledReason: info["overageDisabledReason"]?.stringValue,
+                raw: info
+            ),
+            uuid: uuid,
+            sessionID: sessionID
         )
     }
 
@@ -211,7 +323,9 @@ enum MessageParser {
             uuid: uuid,
             sessionID: sessionID,
             event: event,
-            parentToolUseID: json["parent_tool_use_id"]?.stringValue
+            parentToolUseID: json["parent_tool_use_id"]?.stringValue,
+            userMessageUUID: json["user_message_uuid"]?.stringValue,
+            userMessageUUIDs: json["user_message_uuids"]?.stringArrayValue
         )
     }
 
