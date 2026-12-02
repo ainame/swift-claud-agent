@@ -62,6 +62,7 @@ Vendored upstream: Claude Agent SDK for Python `v0.2.189` (`6c1b03f920981a5e93ef
 
 ### Maintenance
 
+- Rewrote the README as a task-oriented guide (install, send a prompt, conversations, streaming, configuration) following the swift-codex layout.
 - `Scripts/audit_python_surface.py` now checks functions against Swift `func` declarations, compares upstream dataclass and TypedDict fields with the matching Swift types, and checks `Literal` values such as `PermissionMode` and `EffortLevel`.
 
 - Requires swift-subprocess 1.0 or later (was 0.3). CLI output is split on LF only, so raw U+2028 / U+2029 inside JSON strings no longer break a line, and `maxBufferSize` now limits the length of a stdout line.
