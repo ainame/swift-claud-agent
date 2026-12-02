@@ -21,6 +21,7 @@ Vendored upstream: Claude Agent SDK for Python `v0.2.189` (`6c1b03f920981a5e93ef
 - `AgentDefinition` fields `disallowedTools`, `skills`, `memory`, `mcpServers`, `initialPrompt`, `maxTurns`, `background`, `effort` and `permissionMode`; `AgentModel` accepts full model IDs.
 - `ToolPermissionContext` fields `toolUseID`, `agentID`, `blockedPath`, `decisionReason`, `title`, `displayName` and `description`.
 - Sandbox network `allowedDomains`, `deniedDomains`, `allowManagedDomainsOnly` and `allowMachLookup`.
+- `SDKMCPToolAnnotations.maxResultSizeChars`, sent in the tool's `_meta` so large in-process tool results stay inline.
 - Session helpers: `ClaudeAgent.getSessionInfo(sessionID:directory:)`, `listSubagents(sessionID:directory:)`, `getSubagentMessages(sessionID:agentID:directory:limit:offset:)`, `listSessions(offset:)`, `SDKSessionInfo.tag` / `createdAt`, and `SessionTranscriptMessage.parentAgentID`.
 - `ContentBlock.serverToolUse(ServerToolUseBlock)` and `ContentBlock.serverToolResult(ServerToolResultBlock)` for server-side tool calls such as `advisor` and `web_search`, with an extensible `ServerToolName`.
 
@@ -47,6 +48,8 @@ Vendored upstream: Claude Agent SDK for Python `v0.2.189` (`6c1b03f920981a5e93ef
 - A connected client no longer hangs in `receiveMessages()` when the CLI exits while stdin is still open.
 - **Migration:** `SandboxIgnoreViolations` is now `[String: [String]]` (command pattern to violation substrings), matching the CLI schema, instead of `file` / `network` lists.
 - The obsolete `CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING` variable is no longer set; `CLAUDE_CODE_SDK_READS_SESSION_STATE=1` is set unless the caller provides it.
+
+- In-process SDK MCP tools now report errors with MCP's `isError` key (was `is_error`, which the CLI ignored). Unknown tools and handler failures return `isError` results instead of protocol errors, and result content is converted like upstream: `resource_link` and text resources become text, binary resources and unknown blocks are dropped.
 
 ### Maintenance
 

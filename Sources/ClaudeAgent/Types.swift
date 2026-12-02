@@ -514,19 +514,24 @@ public struct SDKMCPToolAnnotations: Sendable, Codable, Equatable {
     public let destructiveHint: Bool?
     public let idempotentHint: Bool?
     public let openWorldHint: Bool?
+    /// Size up to which Claude Code keeps a result inline instead of saving it
+    /// and showing a preview. Sent in the tool's `_meta`, not as an MCP hint.
+    public let maxResultSizeChars: Int?
 
     public init(
         title: String? = nil,
         readOnlyHint: Bool? = nil,
         destructiveHint: Bool? = nil,
         idempotentHint: Bool? = nil,
-        openWorldHint: Bool? = nil
+        openWorldHint: Bool? = nil,
+        maxResultSizeChars: Int? = nil
     ) {
         self.title = title
         self.readOnlyHint = readOnlyHint
         self.destructiveHint = destructiveHint
         self.idempotentHint = idempotentHint
         self.openWorldHint = openWorldHint
+        self.maxResultSizeChars = maxResultSizeChars
     }
 }
 
