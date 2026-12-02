@@ -8,13 +8,20 @@ Vendored upstream: Claude Agent SDK for Python `v0.2.189` (`6c1b03f920981a5e93ef
 
 ### Added
 
+- New stream messages: `Message.rateLimit(RateLimitEvent)`, `.conversationReset(ConversationResetMessage)`, `.taskUpdated(TaskUpdatedMessage)` and `.hookEvent(HookEventMessage)`.
+- `MessageOrigin` on `UserMessage` and `ResultMessage`; per-turn metadata on `AssistantMessage` (`usage`, `messageID`, `stopReason`, `sessionID`, `uuid`, `userMessageUUID(s)`) and `StreamEventMessage` (`userMessageUUID(s)`).
+- `ResultMessage` details: `modelUsage` (`ModelUsage`), `permissionDenials`, `deferredToolUse` (`DeferredToolUse`), `errors`, `apiErrorStatus`, `uuid`, `terminalReason`, `origin`, `userMessageUUID(s)`.
+- `SystemMessage.initData` typed view (`SystemInitData`), `FastModeState`, `FastModeDisabledReason`, `TaskUpdatedStatus`, `terminalTaskStatuses`, and `JSONValue.intValue` / `stringArrayValue`.
+- `ClaudeAgentError.resultError(ResultMessage, TerminationStatus)`.
 - `ContentBlock.serverToolUse(ServerToolUseBlock)` and `ContentBlock.serverToolResult(ServerToolResultBlock)` for server-side tool calls such as `advisor` and `web_search`, with an extensible `ServerToolName`.
 
 ### Changed
 
 - Content blocks of types this SDK does not model are now skipped, matching the Python SDK. Previously an assistant or user message containing one failed to decode with `ClaudeAgentError.invalidMessage`.
 - User messages now read only `text`, `tool_use` and `tool_result` blocks, matching the Python SDK; other block types there (including `thinking`) are skipped.
-- Breaking for exhaustive `switch` statements over `ContentBlock`: handle the two new cases or add `default`.
+- Breaking for exhaustive `switch` statements over `ContentBlock` and `Message`: handle the new cases or add `default`.
+- When the CLI exits non-zero right after an error result, the stream now throws `ClaudeAgentError.resultError` (carrying the result) instead of `.processExited`. Pending control requests fail with the same error.
+- Unknown top-level message types are skipped, as before; `rate_limit_event` and `conversation_reset` are no longer dropped.
 
 ### Maintenance
 

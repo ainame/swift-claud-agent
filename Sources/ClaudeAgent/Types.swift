@@ -900,6 +900,19 @@ public enum JSONValue: Sendable, Equatable, Codable {
         return value
     }
 
+    /// The number as an `Int` when it is integral; `nil` otherwise.
+    public var intValue: Int? {
+        guard case .number(let value) = self, value.rounded() == value, abs(value) < 9.0e15 else { return nil }
+        return Int(value)
+    }
+
+    /// The array's elements when every element is a string.
+    public var stringArrayValue: [String]? {
+        guard case .array(let values) = self else { return nil }
+        let strings = values.compactMap(\.stringValue)
+        return strings.count == values.count ? strings : nil
+    }
+
     public var objectValue: [String: JSONValue]? {
         guard case .object(let value) = self else { return nil }
         return value

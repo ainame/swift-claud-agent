@@ -138,17 +138,34 @@ def main():
         nonlocal emitted_result
         if emitted_result:
             return
-        emit(
-            {
-                "type": "result",
-                "subtype": "success",
-                "duration_ms": 1,
-                "duration_api_ms": 1,
-                "is_error": False,
-                "num_turns": turns,
-                "session_id": session_id,
-            }
-        )
+        if os.environ.get("MOCK_ERROR_RESULT") == "1":
+            emit(
+                {
+                    "type": "result",
+                    "subtype": "error_max_turns",
+                    "duration_ms": 1,
+                    "duration_api_ms": 1,
+                    "is_error": True,
+                    "num_turns": turns,
+                    "session_id": session_id,
+                    "errors": ["Reached maximum number of turns (1)"],
+                    "terminal_reason": "max_turns",
+                }
+            )
+            if os.environ.get("MOCK_MESSAGE_AFTER_ERROR_RESULT") == "1":
+                emit({"type": "system", "subtype": "status", "session_id": session_id})
+        else:
+            emit(
+                {
+                    "type": "result",
+                    "subtype": "success",
+                    "duration_ms": 1,
+                    "duration_api_ms": 1,
+                    "is_error": False,
+                    "num_turns": turns,
+                    "session_id": session_id,
+                }
+            )
         emitted_result = True
 
     def maybe_emit_next():
@@ -297,6 +314,9 @@ def main():
             maybe_emit_next()
 
     emit_result_if_needed()
+    if os.environ.get("MOCK_ERROR_RESULT") == "1":
+        # Like the real CLI: exit non-zero after reporting an error result.
+        return 1
     return 0
 
 

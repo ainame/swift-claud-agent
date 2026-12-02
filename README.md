@@ -29,7 +29,8 @@ Supported today:
 
 - one-shot `ClaudeAgent.query(...)` requests
 - multi-turn `ClaudeAgentClient`
-- typed streamed messages, including task lifecycle and stream events
+- typed streamed messages, including task lifecycle, hook events, rate limit and conversation reset events, and server tool blocks
+- typed error results via `ClaudeAgentError.resultError`
 - control protocol support
 - hook callbacks
 - `canUseTool` callbacks
