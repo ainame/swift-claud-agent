@@ -636,3 +636,57 @@ public struct SessionTranscriptMessage: Sendable, Equatable {
         self.parentToolUseID = parentToolUseID
     }
 }
+
+/// One category in a ``ContextUsageResponse``.
+public struct ContextUsageCategory: Sendable, Equatable {
+    public let name: String
+    public let tokens: Int
+    public let color: String
+    public let isDeferred: Bool?
+
+    public init(name: String, tokens: Int, color: String, isDeferred: Bool? = nil) {
+        self.name = name
+        self.tokens = tokens
+        self.color = color
+        self.isDeferred = isDeferred
+    }
+}
+
+/// Context window usage by category, as shown by the CLI's `/context`
+/// command. Detailed breakdowns (memory files, MCP tools, agents, grid rows,
+/// system prompt sections) stay available in ``raw``.
+public struct ContextUsageResponse: Sendable, Equatable {
+    public let raw: [String: JSONValue]
+
+    public init(_ raw: [String: JSONValue]) {
+        self.raw = raw
+    }
+
+    public var categories: [ContextUsageCategory] {
+        (raw["categories"]?.arrayValue ?? []).compactMap { value in
+            guard let object = value.objectValue,
+                  let name = object["name"]?.stringValue,
+                  let tokens = object["tokens"]?.intValue
+            else { return nil }
+            return ContextUsageCategory(
+                name: name,
+                tokens: tokens,
+                color: object["color"]?.stringValue ?? "",
+                isDeferred: object["isDeferred"]?.boolValue
+            )
+        }
+    }
+
+    public var totalTokens: Int? { raw["totalTokens"]?.intValue }
+    /// Effective context limit.
+    public var maxTokens: Int? { raw["maxTokens"]?.intValue }
+    public var rawMaxTokens: Int? { raw["rawMaxTokens"]?.intValue }
+    /// Percent of the context used (0-100).
+    public var percentage: Double? { raw["percentage"]?.numberValue }
+    public var model: String? { raw["model"]?.stringValue }
+    public var isAutoCompactEnabled: Bool? { raw["isAutoCompactEnabled"]?.boolValue }
+    public var autoCompactThreshold: Int? { raw["autoCompactThreshold"]?.intValue }
+    public var memoryFiles: [JSONValue]? { raw["memoryFiles"]?.arrayValue }
+    public var mcpTools: [JSONValue]? { raw["mcpTools"]?.arrayValue }
+    public var agents: [JSONValue]? { raw["agents"]?.arrayValue }
+}
