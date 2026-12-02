@@ -91,7 +91,9 @@ actor ClaudeAgentProcess {
     static let defaultRunEndCeilingMS = 600_000
     private static let maxRunEndCeilingMS = Int(Int32.max)
 
-    private let options: ClaudeAgentOptions
+    /// Mutable only so a store-backed resume can point the CLI at its materialized config dir.
+    private var options: ClaudeAgentOptions
+    private var mirrorBatcher: TranscriptMirrorBatcher?
     private let relay: MessageRelay
     private let input = InputRelay()
     private let stderr: StderrBuffer
@@ -135,6 +137,27 @@ actor ClaudeAgentProcess {
             throw ClaudeAgentError.invalidMessage("canUseTool and permissionPromptToolName cannot be used together")
         }
 
+        try validateSessionStoreOptions(options)
+        // Load a store-backed resume into a temporary config dir before spawning.
+        let materialized = try await materializeResumeSession(options)
+        if let materialized {
+            options.env["CLAUDE_CONFIG_DIR"] = materialized.configDirectory.path
+            options.resume = materialized.resumeSessionID
+            options.continueConversation = false
+        }
+        if let store = options.sessionStore {
+            let projectsDirectory = materialized?.projectsDirectory.path ?? Self.projectsDirectoryPath(env: options.env)
+            mirrorBatcher = TranscriptMirrorBatcher(
+                store: store,
+                projectsDirectory: projectsDirectory,
+                flushMode: options.sessionStoreFlush,
+                onError: { [weak self] key, error in
+                    await self?.reportMirrorError(key: key, error: error)
+                }
+            )
+        }
+        let mirrorBatcher = self.mirrorBatcher
+
         let arguments = try buildArguments()
         let executable = try resolveExecutable()
         let environment = buildEnvironment()
@@ -148,6 +171,7 @@ actor ClaudeAgentProcess {
         let stdoutBuffering: SubprocessOutputSequence.StringSequence<UTF8>.BufferingPolicy = options.maxBufferSize.map { .maxLineLength($0) } ?? .unbounded
 
         task = Task {
+            defer { materialized?.cleanup() }
             let result = try await Subprocess.run(
                 executable,
                 arguments: Arguments(arguments),
@@ -194,6 +218,8 @@ actor ClaudeAgentProcess {
                 }
             }
 
+            // Deliver any mirrored entries still buffered before the stream ends.
+            await mirrorBatcher?.flush()
             if result.terminationStatus.isSuccess {
                 self.failPendingRequestsIfNeeded(nil)
                 await self.relay.finish()
@@ -404,6 +430,12 @@ actor ClaudeAgentProcess {
         case "control_request":
             spawnControlRequestHandler(json)
             return
+        case "transcript_mirror":
+            // SessionStore write path: hand frames to the batcher; never yielded.
+            if let filePath = json["filePath"]?.stringValue, let entries = json["entries"]?.arrayValue {
+                await mirrorBatcher?.enqueue(filePath: filePath, entries: entries.compactMap(\.objectValue))
+            }
+            return
         case "control_cancel_request":
             // The CLI abandoned this request: cancel the handler and send no response.
             if let requestID = json["request_id"]?.stringValue,
@@ -453,9 +485,23 @@ actor ClaudeAgentProcess {
         if let message = try MessageParser.parse(line: line) {
             if case let .result(result) = message {
                 lastErrorResult = result.isError ? result : nil
+                // Consumers that see a result can rely on the store being current for that turn.
+                await mirrorBatcher?.flush()
             }
             await relay.yield(message)
         }
+    }
+
+    private func reportMirrorError(key: SessionKey?, error: String) async {
+        await relay.yield(.mirrorError(MirrorErrorMessage(key: key, error: error)))
+    }
+
+    /// `<config dir>/projects` as the CLI will see it (options env first).
+    static func projectsDirectoryPath(env: [String: String]) -> String {
+        let configDirectory = env["CLAUDE_CONFIG_DIR"].flatMap { $0.isEmpty ? nil : $0 }
+            ?? ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"].flatMap { $0.isEmpty ? nil : $0 }
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude").path
+        return URL(fileURLWithPath: configDirectory).appendingPathComponent("projects").path
     }
 
     private func spawnControlRequestHandler(_ json: [String: JSONValue]) {
@@ -991,6 +1037,9 @@ actor ClaudeAgentProcess {
         }
         if options.strictMCPConfig {
             arguments.append("--strict-mcp-config")
+        }
+        if options.sessionStore != nil {
+            arguments.append("--session-mirror")
         }
         if options.forkSession {
             arguments.append("--fork-session")

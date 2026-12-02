@@ -577,6 +577,25 @@ public enum Message: Sendable, Equatable {
     case streamEvent(StreamEventMessage)
     case rateLimit(RateLimitEvent)
     case conversationReset(ConversationResetMessage)
+    case mirrorError(MirrorErrorMessage)
+}
+
+/// A ``SessionStore/append(_:for:)`` batch was dropped after its retries (or a
+/// timed-out attempt). Non-fatal: the local transcript is intact, but the
+/// store may be missing entries; ``ClaudeAgent/importSessionToStore(sessionID:store:directory:includeSubagents:batchSize:)``
+/// can backfill it.
+public struct MirrorErrorMessage: Sendable, Equatable {
+    public let key: SessionKey?
+    public let error: String
+    public let uuid: String
+    public let sessionID: String
+
+    public init(key: SessionKey?, error: String, uuid: String = UUID().uuidString.lowercased()) {
+        self.key = key
+        self.error = error
+        self.uuid = uuid
+        self.sessionID = key?.sessionID ?? ""
+    }
 }
 
 public struct SDKSessionInfo: Sendable, Equatable {

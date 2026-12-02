@@ -38,6 +38,8 @@ Supported today:
 - typed MCP status, server info and context usage APIs
 - skills, task budgets, strict MCP config, verbatim prompts and truncating resume options
 - typed session listing, session info, transcript and subagent transcript helpers
+- session mutations (rename, tag, fork, delete) and `SessionStore` mirroring, store-backed resume and conformance checks
+- typed hook inputs and hook-specific outputs
 
 Some protocol areas remain intentionally flexible because the upstream wire format is open-ended:
 
@@ -128,6 +130,27 @@ let messages = await ClaudeAgent.getSessionMessages(sessionID: sessions[0].sessi
 ```
 
 Session helpers are best-effort and follow the Python SDK behavior: missing sessions or transcript data return empty arrays.
+
+Sessions can also be renamed, tagged, forked or deleted with `ClaudeAgent.renameSession`, `tagSession`, `forkSession` and `deleteSession`. These throw `ClaudeAgentError.sessionNotFound` for a missing session.
+
+## Session Stores
+
+A `SessionStore` mirrors transcripts to your own storage and lets `resume` / `continueConversation` load sessions from it. Only `append` and `load` are required. `InMemorySessionStore` is a complete reference implementation.
+
+```swift
+actor MyStore: SessionStore {
+    func append(_ entries: [SessionStoreEntry], for key: SessionKey) async throws { /* write */ }
+    func load(_ key: SessionKey) async throws -> [SessionStoreEntry]? { /* read */ nil }
+}
+
+let store = MyStore()
+for try await message in ClaudeAgent.query(prompt: "Hello", options: ClaudeAgentOptions(sessionStore: store)) {
+    if case let .mirrorError(error) = message { print("store write dropped:", error.error) }
+}
+
+let sessions = try await ClaudeAgent.listSessionsFromStore(store)
+try await SessionStoreConformance.run { MyStore() } // in your adapter's tests
+```
 
 ## Demo
 

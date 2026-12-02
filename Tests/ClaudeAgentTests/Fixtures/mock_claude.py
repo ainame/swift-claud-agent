@@ -55,6 +55,37 @@ def main():
         sys.stdout.write("[SandboxDebug] not json\n\n")
         sys.stdout.flush()
 
+    config_dir = os.environ.get("CLAUDE_CONFIG_DIR", "")
+    mirror_enabled = "--session-mirror" in sys.argv
+    resume_arg = next((arg.split("=", 1)[1] for arg in sys.argv if arg.startswith("--resume=")), None)
+    if resume_arg and config_dir:
+        projects = os.path.join(config_dir, "projects")
+        found = []
+        for root, _dirs, files in os.walk(projects):
+            for name in files:
+                found.append(os.path.relpath(os.path.join(root, name), projects))
+        log(json.dumps({"resume": {"session": resume_arg, "files": sorted(found)}}))
+
+    def emit_mirror(entries):
+        if not mirror_enabled or not config_dir:
+            return
+        project_key = os.environ.get("MOCK_PROJECT_KEY", "mock-project")
+        session = os.environ.get("MOCK_MIRROR_SESSION", "11111111-2222-3333-4444-555555555555")
+        emit(
+            {
+                "type": "transcript_mirror",
+                "filePath": os.path.join(config_dir, "projects", project_key, f"{session}.jsonl"),
+                "entries": entries,
+            }
+        )
+        emit(
+            {
+                "type": "transcript_mirror",
+                "filePath": os.path.join(config_dir, "projects", project_key, session, "subagents", "agent-sub.jsonl"),
+                "entries": [{"type": "user", "uuid": "sub-1", "message": {"role": "user", "content": "sub task"}}],
+            }
+        )
+
     turns = 0
     session_id = "mock-session"
     hook_callback_id = None
@@ -254,6 +285,12 @@ def main():
                 }
             )
         if active_prompt is not None and not sent_assistant:
+            emit_mirror(
+                [
+                    {"type": "user", "uuid": f"mirror-u-{turns}", "timestamp": "2026-12-01T10:00:00.000Z", "message": {"role": "user", "content": active_prompt}},
+                    {"type": "assistant", "uuid": f"mirror-a-{turns}", "parentUuid": f"mirror-u-{turns}", "message": {"role": "assistant", "content": f"echo: {active_prompt}"}},
+                ]
+            )
             emit(
                 {
                     "type": "assistant",
